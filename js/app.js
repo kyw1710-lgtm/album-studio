@@ -12,7 +12,8 @@ import { Recorder } from './recorder.js';
 import { Mixer } from './mixer.js';
 import { AlbumView, renderMastered, wavMeta, safeName } from './album.js';
 import { openGuideSheet } from './guide.js';
-import { ARRANGE_STYLES, arrangeSong, melodyCandidates, pickMelody } from './arranger.js';
+import { ARRANGE_STYLES, arrangeSong, melodyCandidates, pickMelody, applySungMelody } from './arranger.js';
+import { vocalToSectionNotes } from './transcribe.js';
 import { songToMidi } from './midi.js';
 import { makeZip, readZip } from './zip.js';
 import { db, requestPersist, cleanupAudio } from './db.js';
@@ -421,26 +422,44 @@ function duplicateTrack(id) {
 // ───────── 자동 편곡 ─────────
 const arrangeOpts = { style: 'pop', win: 16, scope: 'section', parts: { chords: true, pad: true, bass: true, drums: true } };
 
+// 보컬 녹음에서 음정을 읽어 구간별 음표로
+async function sungMelody(vocalTrackId) {
+  const s = song();
+  const tr = s.tracks.find(t => t.id === vocalTrackId);
+  const take = tr && activeTake(tr);
+  if (!take) throw new Error('먼저 노래를 녹음해 주세요');
+  const p = await vocals.ensure(s, tr, take);
+  if (!p || !p.f0) throw new Error('노래의 음정을 아직 분석하지 못했어요. 잠시 후 다시 해 주세요');
+  const map = vocalToSectionNotes(song(), take, p);
+  if (!map.size) throw new Error('노래에서 음정을 찾지 못했어요. 또렷하게 "아~" 또는 가사로 불러 주세요');
+  return map;
+}
+
 function openArrangeSheet(prefId) {
   openSheet('자동 편곡', (body, api) => {
     const s = song();
     const sec = section();
     const cands = melodyCandidates(s);
-    if (!cands.length) {
+    const sung = s.tracks.filter(t => t.type === 'vocal' && activeTake(t));
+    if (!cands.length && !sung.length) {
       body.append(
         h('p', { class: 'sub' }, '멜로디를 넣으면 거기에 어울리는 화음·베이스·드럼을 자동으로 채워 줘요.'),
-        h('p', { class: 'sub' }, '먼저 "트랙 추가"에서 피아노·리드 같은 악기를 넣고, 피아노롤에 멜로디를 찍어 주세요.'),
-        h('button', { class: 'btn primary block', onclick: async () => { await api.close(); openAddTrackSheet(); } }, icon('plus'), ' 멜로디 트랙 추가'));
+        h('p', { class: 'sub' }, '멜로디는 두 가지로 넣을 수 있어요: ① 피아노·리드 트랙에 음을 찍거나, ② 보컬 트랙에서 직접 노래를 녹음하면 음정을 읽어서 멜로디로 바꿔요.'),
+        h('button', { class: 'btn primary block', onclick: async () => { await api.close(); openAddTrackSheet(); } }, icon('plus'), ' 트랙 추가 (악기 또는 보컬)'));
       return;
     }
-    let melId = (prefId && cands.some(t => t.id === prefId)) ? prefId : (pickMelody(s, sec) || pickMelody(s) || cands[0]).id;
+    const valid = id => id && (cands.some(t => t.id === id) || sung.some(t => `vocal:${t.id}` === id));
+    let melId = valid(prefId) ? prefId
+      : (pickMelody(s, sec) || pickMelody(s))?.id || (sung[0] ? `vocal:${sung[0].id}` : cands[0].id);
     const o = arrangeOpts;
     const seg = (items, get, set) => h('div', { class: 'seg wide' }, items.map(([v, l]) =>
       h('button', { class: get() === v ? 'on' : '', onclick: () => { set(v); api.refresh(); } }, l)));
     body.append(
       h('p', { class: 'sub' }, '멜로디에 어울리는 코드를 찾아서 화음·패드·베이스·드럼을 스타일에 맞게 채워요. 구간 이름(인트로·벌스·코러스…)에 따라 세기도 달라져요. 마음에 안 들면 ↶ 로 되돌리면 돼요.'),
-      field('멜로디 트랙', h('select', { class: 'inp', onchange: e => { melId = e.target.value; } },
-        cands.map(t => h('option', { value: t.id, selected: t.id === melId }, `${t.name} (음 ${s.sections.reduce((a, x) => a + (x.data[t.id] || []).length, 0)}개)`)))),
+      field('멜로디', h('select', { class: 'inp', onchange: e => { melId = e.target.value; } },
+        sung.map(t => h('option', { value: `vocal:${t.id}`, selected: `vocal:${t.id}` === melId }, `🎤 ${t.name} · 내 노래에서 멜로디 읽기`)),
+        cands.map(t => h('option', { value: t.id, selected: t.id === melId }, `${t.name} (음 ${s.sections.reduce((a, x) => a + (x.data[t.id] || []).length, 0)}개)`))),
+        sung.length ? h('p', { class: 'sub' }, '🎤 를 고르면 녹음한 노래의 음정을 악보로 옮긴 뒤 거기에 맞춰 편곡해요. 메트로놈이나 드럼 박자에 맞춰 부른 노래일수록 정확해요.') : null),
       field('편곡 스타일', h('div', { class: 'grid2' }, Object.entries(ARRANGE_STYLES).map(([k, st]) => h('button', {
         class: 'tile' + (o.style === k ? ' on' : ''), onclick: () => { o.style = k; api.refresh(); },
       }, h('b', {}, st.name), h('small', {}, st.desc))))),
@@ -450,14 +469,29 @@ function openArrangeSheet(prefId) {
         h('button', { class: 'toggle' + (o.parts[k] ? ' on' : ''), onclick: () => { o.parts[k] = !o.parts[k]; api.refresh(); } }, (o.parts[k] ? '✓ ' : '') + l)))),
       h('button', {
         class: 'btn primary block', style: 'margin-top:12px',
-        onclick: async () => {
+        onclick: async e => {
           let summary;
+          const btn = e.currentTarget;
           try {
-            store.update(x => { summary = arrangeSong(x, { ...o, melodyId: melId, sectionId: sec.id, parts: { ...o.parts } }); });
-          } catch (e) { toast(e.message); return; }
+            let sungMap = null;
+            if (melId.startsWith('vocal:')) {
+              btn.disabled = true;
+              btn.textContent = '노래 음정 읽는 중...';
+              sungMap = await sungMelody(melId.slice(6));
+            }
+            store.update(x => {
+              const id = sungMap ? applySungMelody(x, sungMap) : melId;
+              summary = arrangeSong(x, { ...o, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
+            });
+          } catch (err) {
+            toast(err.message);
+            btn.disabled = false;
+            btn.textContent = '✨ 자동 편곡하기';
+            return;
+          }
           await api.close();
           engine.syncMix(song());
-          toast(`편곡 완료 · ${summary[0]}`);
+          toast(`편곡 완료 · ${summary[0]}${melId.startsWith('vocal:') ? ' · 노래에서 읽은 음은 "멜로디 (노래에서)" 트랙에 있어요' : ''}`);
         },
       }, '✨ 자동 편곡하기'),
       h('p', { class: 'sub' }, '직접 만든 드럼이 있으면 그대로 두고 빈 구간만 채워요. 자동으로 만든 트랙은 이름에 "(자동)"이 붙고, 다시 편곡하면 그 트랙만 새로 바뀌어요.'));

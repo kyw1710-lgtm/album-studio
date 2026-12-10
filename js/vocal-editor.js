@@ -84,6 +84,13 @@ export class VocalEditor {
         this.recOptions = h('div')),
       h('section', { class: 'card' }, h('h4', {}, '테이크'), this.takesEl,
         h('button', { class: 'btn block', onclick: () => this.importFile() }, '다른 앱에서 녹음한 파일 가져오기')),
+      h('button', {
+        class: 'tile block accent', style: 'margin-top:10px',
+        onclick: () => {
+          if (!activeTake(this.track)) { toast('먼저 노래를 녹음해 주세요'); return; }
+          this.app.openArrange(`vocal:${this.trackId}`);
+        },
+      }, h('b', {}, '✨ 내 노래에 맞춰 자동 편곡'), h('small', {}, '부른 음정을 악보로 옮기고, 어울리는 화음·베이스·드럼을 채워요')),
       h('section', { class: 'card' }, h('h4', {}, '보정'), this.statusEl, this.procEl));
     this.el.append(head, body);
   }

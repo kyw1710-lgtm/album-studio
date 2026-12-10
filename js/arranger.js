@@ -62,7 +62,7 @@ export function sectionEnergy(name) {
 
 // 멜로디로 쓸 만한 트랙: 베이스·자동 편곡 트랙이 아닌 악기 중 음이 가장 많은 것
 export function melodyCandidates(song) {
-  return song.tracks.filter(t => t.type === 'inst' && !t.role && !BASS_INSTRUMENTS.has(t.instrument));
+  return song.tracks.filter(t => t.type === 'inst' && (!t.role || t.role === 'melody') && !BASS_INSTRUMENTS.has(t.instrument));
 }
 
 export function pickMelody(song, sec) {
@@ -118,6 +118,22 @@ function drumNotes(pattern, energy, bars) {
     }
   }
   return notes;
+}
+
+// 노래에서 뽑은 멜로디를 "멜로디 (노래에서)" 트랙에 넣는다 (기본은 음소거: 노래가 이미 들리니까)
+export function applySungMelody(song, notesBySec) {
+  let t = song.tracks.find(x => x.role === 'melody');
+  if (!t) {
+    t = makeTrack('inst', 'lead', song.tracks);
+    t.role = 'melody';
+    t.name = '멜로디 (노래에서)';
+    t.mute = true;
+    t.volume = 0.6;
+    t.reverb = 0.15;
+    song.tracks.push(t);
+  }
+  for (const sec of song.sections) sec.data[t.id] = (notesBySec.get(sec.id) || []).map(n => ({ ...n }));
+  return t.id;
 }
 
 // opts: { melodyId, style, win, scope: 'section'|'all', sectionId, parts: {chords,pad,bass,drums} }
