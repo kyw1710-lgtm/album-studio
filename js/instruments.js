@@ -83,6 +83,120 @@ function driveCurve() {
   return driveCurveCache;
 }
 
+// ───────────── 미리 계산한 소리 (현실적인 피아노·기타 줄) ─────────────
+// 음 높이마다 한 번만 만들어 두고 다시 쓴다 (AudioBuffer는 어느 컨텍스트에서나 재생 가능)
+const bufCache = new Map();
+function cached(ctx, key, make) {
+  const k = `${key}@${ctx.sampleRate}`;
+  let b = bufCache.get(k);
+  if (!b) { b = make(ctx.sampleRate); bufCache.set(k, b); }
+  return b;
+}
+const fKey = f => Math.round(f * 10) / 10;
+
+// 피아노: 약간 어긋난 배음(실제 현의 특성) + 높은 배음일수록 빨리 사라짐 + 두 줄의 맥놀이(좌/우) + 해머 소리
+function pianoBuffer(ctx, f) {
+  return cached(ctx, 'piano:' + fKey(f), sr => {
+    const midi = 69 + 12 * Math.log2(f / 440);
+    const dur = Math.max(1.6, Math.min(5, 4.6 - (midi - 48) * 0.05));
+    const len = Math.floor(sr * dur);
+    const buf = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: sr });
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    const B = 0.00018 * Math.pow(Math.max(f, 30) / 130, 0.6);
+    const tau0 = Math.max(0.35, Math.min(3.2, 2.6 * Math.pow(261.6 / f, 0.45)));
+    const maxF = Math.min(sr * 0.45, 13000);
+    for (let n = 1; n <= 18; n++) {
+      const fn = n * f * Math.sqrt(1 + B * n * n);
+      if (fn > maxF) break;
+      let amp = Math.pow(n, -1.15) * (0.35 + Math.abs(Math.sin(Math.PI * n * 0.13)));
+      if (fn > 4000) amp *= 4000 / fn;
+      const tau = tau0 / (1 + 0.45 * (n - 1));
+      const k1 = Math.exp(-1 / (tau * sr)), k2 = Math.exp(-1 / (tau * 4.5 * sr));
+      for (const [ch, det] of [[L, 1 - 0.00045 * (n <= 8 ? 1 : 0.4)], [R, 1 + 0.00045 * (n <= 8 ? 1 : 0.4)]]) {
+        // 사인파를 회전 곱셈으로 만든다 (Math.sin을 매 샘플 부르지 않아 빠름)
+        const w = 2 * Math.PI * fn * det / sr;
+        const c = Math.cos(w), s = Math.sin(w);
+        let x = 0, y = 1, e1 = amp * 0.72, e2 = amp * 0.28;
+        for (let i = 0; i < len; i++) {
+          ch[i] += x * (e1 + e2);
+          const nx = x * c + y * s; y = y * c - x * s; x = nx;
+          e1 *= k1; e2 *= k2;
+          if (e1 + e2 < 1e-5) break;
+        }
+      }
+    }
+    // 해머가 현을 때리는 짧은 소리
+    let lp = 0;
+    const hl = Math.floor(sr * 0.012), hk = Math.min(0.9, (f * 6) / sr * 6);
+    for (let i = 0; i < hl; i++) {
+      lp += ((Math.random() * 2 - 1) - lp) * hk;
+      const e = 0.12 * (1 - i / hl);
+      L[i] += lp * e; R[i] += lp * e;
+    }
+    let pk = 0;
+    for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
+    const norm = 0.9 / (pk || 1);
+    for (let i = 0; i < len; i++) { L[i] *= norm; R[i] *= norm; }
+    return buf;
+  });
+}
+
+// 기타: 카플러스-스트롱 (튕긴 현을 실제처럼 흉내 내는 방식)
+function stringBuffer(ctx, f, bright = 0.5) {
+  return cached(ctx, `str:${fKey(f)}:${bright}`, sr => {
+    const len = Math.floor(sr * 2.4);
+    const buf = new AudioBuffer({ numberOfChannels: 1, length: len, sampleRate: sr });
+    const d = buf.getChannelData(0);
+    const N = sr / f;
+    const n0 = Math.floor(N), frac = N - n0;
+    const loss = Math.pow(0.001, 1 / (f * Math.max(1.2, Math.min(4, 3.2 * Math.pow(110 / f, 0.35)))));
+    // 들뜬 상태: 부드럽게 다듬은 잡음 + 튕긴 위치(1/5 지점) 효과
+    const exc = new Float32Array(n0 + 2);
+    let lp = 0;
+    for (let i = 0; i < exc.length; i++) { lp += ((Math.random() * 2 - 1) - lp) * (0.25 + bright * 0.6); exc[i] = lp; }
+    const pick = Math.max(1, Math.floor(n0 * 0.2));
+    for (let i = exc.length - 1; i >= pick; i--) exc[i] -= exc[i - pick] * 0.9;
+    let prev = 0;
+    for (let i = 0; i < len; i++) {
+      let v = i < exc.length ? exc[i] : 0;
+      const j = i - n0;
+      if (j >= 1) {
+        const a = d[j] * (1 - frac) + d[j - 1] * frac; // 소수점 지연
+        const sm = 0.5 * (a + prev); // 높은 소리가 먼저 사라지게
+        prev = a;
+        v += sm * loss;
+      }
+      d[i] = v;
+    }
+    let pk = 0;
+    for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(d[i]));
+    const norm = 0.9 / (pk || 1);
+    for (let i = 0; i < len; i++) d[i] *= norm;
+    return buf;
+  });
+}
+
+function playBuffer(ctx, buf, t, stopAt) {
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.start(t);
+  s.stop(Math.min(stopAt, t + buf.duration));
+  return s;
+}
+
+// 재생 전에 곡에 쓰인 음을 미리 만들어 둔다 → 재생 중에 끊기지 않음
+export function prewarm(ctx, song) {
+  for (const tr of song.tracks || []) {
+    if (tr.type !== 'inst' || !['piano', 'guitar'].includes(tr.instrument)) continue;
+    const ps = new Set();
+    for (const sec of song.sections) for (const n of sec.data[tr.id] || []) ps.add(n.p);
+    for (const p of ps) {
+      const f = 440 * Math.pow(2, (p - 69) / 12);
+      if (tr.instrument === 'piano') pianoBuffer(ctx, f); else stringBuffer(ctx, f, 0.5);
+    }
+  }
+}
+
 // ───────────── 드럼 ─────────────
 export const DRUM_ROWS = [
   { id: 'kick', name: '킥' },
@@ -93,7 +207,44 @@ export const DRUM_ROWS = [
   { id: 'tom', name: '탐' },
   { id: 'rim', name: '림' },
   { id: 'crash', name: '크래시' },
+  { id: 'riser', name: '라이저' },
+  { id: 'impact', name: '임팩트' },
 ];
+
+// 전환 효과: 라이저는 한 마디(또는 음 길이) 동안 차오르는 소리, 임팩트는 코러스 첫 박의 "쿵"
+function riser(ctx, out, t, v, dur) {
+  const len = Math.max(0.5, dur || 2);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(v * 0.35, t + len * 0.97);
+  g.gain.linearRampToValueAtTime(0.0001, t + len);
+  const bp = filter(ctx, 'bandpass', 400, 1.6);
+  bp.frequency.setValueAtTime(400, t);
+  bp.frequency.exponentialRampToValueAtTime(9000, t + len);
+  noise(ctx, t, len + 0.05).connect(bp).connect(g).connect(out);
+  // 위로 올라가는 음 (톱니파 두 개)
+  const tg = ctx.createGain();
+  tg.gain.setValueAtTime(0.0001, t);
+  tg.gain.exponentialRampToValueAtTime(v * 0.06, t + len * 0.97);
+  tg.gain.linearRampToValueAtTime(0.0001, t + len);
+  for (const det of [-12, 12]) {
+    const o = osc(ctx, 'sawtooth', 110, t, t + len + 0.05, det);
+    o.frequency.exponentialRampToValueAtTime(880, t + len);
+    o.connect(panner(ctx, det / 20)).connect(tg);
+  }
+  tg.connect(filter(ctx, 'lowpass', 5000)).connect(out);
+}
+
+function impact(ctx, out, t, v) {
+  const g = perc(ctx, t, v * 0.9, 1.4, 0.002);
+  const o = osc(ctx, 'sine', 90, t, t + 1.6);
+  o.frequency.exponentialRampToValueAtTime(32, t + 0.6);
+  const sh = ctx.createWaveShaper();
+  sh.curve = driveCurve();
+  o.connect(gain(ctx, 1.5)).connect(sh).connect(g).connect(out);
+  const ng = perc(ctx, t, v * 0.3, 0.9, 0.002);
+  noise(ctx, t, 1).connect(filter(ctx, 'lowpass', 2500)).connect(ng).connect(out);
+}
 
 function chokeOpenHat(out, t) {
   const g = out._ohh;
@@ -118,12 +269,17 @@ const DRUMS = {
     noise(ctx, t, 0.03).connect(filter(ctx, 'bandpass', 3500, 0.8)).connect(cg).connect(out);
   },
   snare(ctx, out, t, v) {
-    const ng = perc(ctx, t, v * 0.65, 0.2);
-    noise(ctx, t, 0.25).connect(filter(ctx, 'highpass', 1100)).connect(ng).connect(out);
-    const tg = perc(ctx, t, v * 0.6, 0.1);
-    const o = osc(ctx, 'triangle', 200, t, t + 0.15);
-    o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
-    o.connect(tg).connect(out);
+    // 스네어 줄(잡음) + 북통 울림 두 개(180·330Hz) → 두께와 "딱" 소리를 함께
+    const ng = perc(ctx, t, v * 0.6, 0.2);
+    noise(ctx, t, 0.25).connect(filter(ctx, 'highpass', 1100)).connect(filter(ctx, 'peaking', 5000, 1)).connect(ng).connect(out);
+    const sg = perc(ctx, t, v * 0.35, 0.04, 0.001);
+    noise(ctx, t, 0.06).connect(filter(ctx, 'bandpass', 2200, 1.2)).connect(sg).connect(out);
+    for (const [f0, f1, a, d] of [[200, 160, 0.55, 0.11], [340, 300, 0.25, 0.06]]) {
+      const tg = perc(ctx, t, v * a, d);
+      const o = osc(ctx, 'triangle', f0, t, t + d + 0.05);
+      o.frequency.exponentialRampToValueAtTime(f1, t + d * 0.7);
+      o.connect(tg).connect(out);
+    }
   },
   clap(ctx, out, t, v) {
     const g = ctx.createGain();
@@ -139,13 +295,17 @@ const DRUMS = {
   },
   chh(ctx, out, t, v) {
     chokeOpenHat(out, t);
-    const g = perc(ctx, t, v * 0.32, 0.045, 0.001);
+    // 잡음 + 금속성 배음을 섞어 "칙" 소리에 반짝임을 더한다
+    const g = perc(ctx, t, v * 0.3, 0.045, 0.001);
     noise(ctx, t, 0.08).connect(filter(ctx, 'highpass', 7500)).connect(g).connect(out);
+    const mg = perc(ctx, t, v * 0.16, 0.035, 0.001);
+    metal(ctx, t, 0.06).connect(filter(ctx, 'highpass', 8000)).connect(mg).connect(out);
   },
   ohh(ctx, out, t, v) {
     chokeOpenHat(out, t);
-    const g = perc(ctx, t, v * 0.3, 0.38, 0.002);
+    const g = perc(ctx, t, v * 0.28, 0.38, 0.002);
     noise(ctx, t, 0.45).connect(filter(ctx, 'highpass', 7000)).connect(g).connect(out);
+    metal(ctx, t, 0.4).connect(filter(ctx, 'highpass', 7500)).connect(gain(ctx, 0.5)).connect(g);
     out._ohh = g;
   },
   tom(ctx, out, t, v) {
@@ -159,9 +319,12 @@ const DRUMS = {
     osc(ctx, 'square', 820, t, t + 0.06).connect(filter(ctx, 'bandpass', 1800, 2)).connect(g).connect(out);
   },
   crash(ctx, out, t, v) {
-    const g = perc(ctx, t, v * 0.28, 1.5, 0.003);
-    noise(ctx, t, 1.6).connect(filter(ctx, 'highpass', 4500)).connect(g).connect(out);
+    const g = perc(ctx, t, v * 0.26, 1.6, 0.003);
+    noise(ctx, t, 1.7).connect(filter(ctx, 'highpass', 4500)).connect(g).connect(out);
+    const mg = perc(ctx, t, v * 0.18, 1.1, 0.002);
+    metal(ctx, t, 1.2).connect(filter(ctx, 'highpass', 5500)).connect(mg).connect(out);
   },
+  riser, impact,
 };
 
 // 808 하이햇·심벌용 금속성 소리 (사각파 6개)
@@ -258,9 +421,9 @@ export const DRUM_KITS = {
   acoustic: { name: '어쿠스틱', desc: '밴드·발라드용 자연스러운 소리', set: { ...DRUMS, ...DRUMS_ACOUSTIC } },
 };
 
-export function playDrum(ctx, out, id, t, v = 0.9, kit = 'basic') {
+export function playDrum(ctx, out, id, t, v = 0.9, kit = 'basic', dur = 2) {
   const fn = (DRUM_KITS[kit] || DRUM_KITS.basic).set[id];
-  if (fn) fn(ctx, out, t, v);
+  if (fn) fn(ctx, out, t, v, dur);
 }
 
 // ───────────── 선율 악기 ─────────────
@@ -294,16 +457,13 @@ export const INSTRUMENTS = {
   piano: {
     name: '피아노', desc: '코드와 멜로디 모두', center: 60,
     play(ctx, out, t, f, dur, v) {
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.36, a: 0.003, d: 1.3, s: 0.08, r: 0.25 });
-      const lp = filter(ctx, 'lowpass', Math.min(f * 8, 9000), 0.5);
-      lp.frequency.setValueAtTime(Math.min(f * 8, 9000), t);
-      lp.frequency.exponentialRampToValueAtTime(Math.min(f * 3, 5000), t + 0.6);
-      // 살짝 어긋난 두 줄을 좌우로 → 풍성한 합창 느낌
-      osc(ctx, 'triangle', f, t, stopAt, -5).connect(panner(ctx, -0.35)).connect(lp);
-      osc(ctx, 'triangle', f, t, stopAt, 5).connect(panner(ctx, 0.35)).connect(gain(ctx, 0.8)).connect(lp);
-      osc(ctx, 'sine', f * 2, t, stopAt).connect(gain(ctx, 0.25)).connect(lp);
-      osc(ctx, 'sawtooth', f, t, stopAt, 4).connect(gain(ctx, 0.08)).connect(lp);
-      lp.connect(g).connect(out);
+      // 실제 현의 배음을 계산해 만든 소리 + 세게 칠수록 밝게, 건반을 떼면 댐퍼가 멈춤
+      const end = t + Math.max(dur, 0.05);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v * 0.42, t);
+      g.gain.setTargetAtTime(0, end, 0.09);
+      const lp = filter(ctx, 'lowpass', Math.min(f * (2.5 + v * 9), 16000), 0.4);
+      playBuffer(ctx, pianoBuffer(ctx, f), t, end + 0.6).connect(lp).connect(g).connect(out);
     },
   },
   epiano: {
@@ -322,10 +482,23 @@ export const INSTRUMENTS = {
   lead: {
     name: '리드', desc: '귀에 꽂히는 주 멜로디', center: 72,
     play(ctx, out, t, f, dur, v) {
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.2, a: 0.01, d: 0.2, s: 0.8, r: 0.15 });
-      const lp = filter(ctx, 'lowpass', 3200, 2);
-      osc(ctx, 'sawtooth', f, t, stopAt, -8).connect(lp);
-      osc(ctx, 'sawtooth', f, t, stopAt, 8).connect(lp);
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.19, a: 0.01, d: 0.2, s: 0.8, r: 0.15 });
+      const lp = filter(ctx, 'lowpass', 4500, 1.5);
+      lp.frequency.setValueAtTime(4500, t);
+      lp.frequency.exponentialRampToValueAtTime(2600, t + 0.3);
+      // 긴 음에는 사람이 부르듯 늦게 시작하는 비브라토
+      const lfo = osc(ctx, 'sine', 5.5, t, stopAt);
+      const depth = ctx.createGain();
+      depth.gain.setValueAtTime(0, t);
+      depth.gain.setValueAtTime(0, t + 0.25);
+      depth.gain.linearRampToValueAtTime(14, t + 0.6);
+      lfo.connect(depth);
+      for (const [det, pan] of [[-9, -0.4], [0, 0], [9, 0.4]]) {
+        const o = osc(ctx, 'sawtooth', f, t, stopAt, det);
+        depth.connect(o.detune);
+        o.connect(panner(ctx, pan)).connect(lp);
+      }
+      osc(ctx, 'square', f / 2, t, stopAt).connect(gain(ctx, 0.25)).connect(lp);
       lp.connect(g).connect(out);
     },
   },
@@ -333,7 +506,12 @@ export const INSTRUMENTS = {
     name: '패드', desc: '배경을 채우는 넓은 화음', center: 60,
     play(ctx, out, t, f, dur, v) {
       const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.15, a: 0.35, d: 0.5, s: 0.85, r: 0.9 });
-      const lp = filter(ctx, 'lowpass', 1800, 0.8);
+      const lp = filter(ctx, 'lowpass', 1800, 1.2);
+      // 필터가 천천히 열리고 숨 쉬듯 움직인다
+      lp.frequency.setValueAtTime(700, t);
+      lp.frequency.linearRampToValueAtTime(1900, t + Math.min(1.2, dur));
+      const lfo = osc(ctx, 'sine', 0.25, t, stopAt);
+      lfo.connect(gain(ctx, 450)).connect(lp.frequency);
       // 좌우로 퍼진 3개 목소리 → 넓은 소리
       for (const [det, pan] of [[-14, -0.7], [0, 0], [14, 0.7]]) {
         osc(ctx, 'sawtooth', f, t, stopAt, det).connect(panner(ctx, pan)).connect(lp);
@@ -372,15 +550,17 @@ Object.assign(INSTRUMENTS, {
   guitar: {
     name: '기타', desc: '어쿠스틱 기타 느낌', center: 55,
     play(ctx, out, t, f, dur, v) {
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.24, a: 0.002, d: 1.2, s: 0.08, r: 0.2 });
-      const lp = filter(ctx, 'lowpass', 3200, 1.5);
-      lp.frequency.setValueAtTime(3200, t);
-      lp.frequency.exponentialRampToValueAtTime(800, t + 0.35);
-      osc(ctx, 'sawtooth', f, t, stopAt).connect(lp);
-      osc(ctx, 'triangle', f * 2, t, stopAt, 3).connect(gain(ctx, 0.3)).connect(lp);
-      lp.connect(g).connect(out);
-      const pg = perc(ctx, t, v * 0.12, 0.02, 0.001);
-      noise(ctx, t, 0.04).connect(filter(ctx, 'bandpass', Math.min(f * 6, 8000), 2)).connect(pg).connect(out);
+      // 튕긴 현 모델 + 통 울림(200Hz 부근) + 피크 소리
+      const end = t + Math.max(dur, 0.05);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v * 0.5, t);
+      g.gain.setTargetAtTime(0, end, 0.06);
+      const body = filter(ctx, 'peaking', 220, 1.2);
+      body.gain.value = 5;
+      const top = filter(ctx, 'lowpass', Math.min(f * (4 + v * 8), 12000), 0.5);
+      playBuffer(ctx, stringBuffer(ctx, f, 0.5), t, end + 0.4).connect(body).connect(top).connect(g).connect(out);
+      const pg = perc(ctx, t, v * 0.08, 0.015, 0.001);
+      noise(ctx, t, 0.03).connect(filter(ctx, 'bandpass', Math.min(f * 6, 8000), 2)).connect(pg).connect(out);
     },
   },
   strings: {

@@ -1,5 +1,5 @@
 // 재생 엔진: 미리 앞서 음을 예약하는 스케줄러, 메트로놈·카운트인, 보컬 재생, 오프라인 렌더링
-import { playDrum, INSTRUMENTS } from './instruments.js';
+import { playDrum, INSTRUMENTS, prewarm } from './instruments.js';
 import { midiToFreq } from './theory.js';
 import { buildFx, buildChannel, updateChannel, buildMaster, updateMaster } from './fx.js';
 
@@ -9,7 +9,7 @@ export const stepDur = bpm => 60 / bpm / 4;
 
 export function triggerNote(ctx, out, track, note, t, sd) {
   if (track.type === 'drum') {
-    playDrum(ctx, out, note.r, t, note.v ?? 0.9, track.kit);
+    playDrum(ctx, out, note.r, t, note.v ?? 0.9, track.kit, (note.l || 16) * sd);
   } else if (track.type === 'inst') {
     const inst = INSTRUMENTS[track.instrument] || INSTRUMENTS.piano;
     inst.play(ctx, out, t, midiToFreq(note.p), note.l * sd, note.v ?? 0.8);
@@ -156,6 +156,7 @@ export class Engine {
     if (!this.ctx) return;
     this.stop(true);
     const song = getSong();
+    prewarm(this.ctx, song);
     const bus = this.ctx.createGain();
     bus.connect(this.master.input);
     this.session = { bus, fx: buildFx(this.ctx, bus, song.bpm), channels: new Map(), sources: [] };
@@ -310,6 +311,7 @@ export async function renderSong(song, { mode = 'song', sectionId, vocalSource, 
   const steps = segs.reduce((a, s) => a + s.sec.bars * 16, 0);
   const seconds = steps * sd + 4;
   const ctx = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
+  prewarm(ctx, song);
   const master = buildMaster(ctx, song.master || {});
   const fx = buildFx(ctx, master.input, song.bpm);
   const chans = new Map();
@@ -321,12 +323,24 @@ export async function renderSong(song, { mode = 'song', sectionId, vocalSource, 
       return c.input;
     },
   };
+  // 음을 한꺼번에 다 만들어 두면 노드 수만 개가 처음부터 연결돼 긴 곡일수록 기하급수로 느려진다.
+  // 2초씩 끊어서, 렌더링이 그 지점에 오면 다음 2초 분량만 만든다.
+  const items = [];
   let t = 0.05;
   for (const seg of segs) {
-    for (let s = 0; s < seg.sec.bars * 16; s++) {
-      scheduleStep(env, seg, s, t);
-      t += sd;
+    for (let s = 0; s < seg.sec.bars * 16; s++) { items.push([seg, s, t]); t += sd; }
+  }
+  const CHUNK = 2;
+  let idx = 0;
+  const feed = until => {
+    while (idx < items.length && items[idx][2] < until) {
+      const [seg, s, tt] = items[idx++];
+      scheduleStep(env, seg, s, tt);
     }
+  };
+  feed(CHUNK + 0.5);
+  for (let at = CHUNK; at < t; at += CHUNK) {
+    ctx.suspend(at).then(() => { feed(at + CHUNK + 0.5); ctx.resume(); });
   }
   return ctx.startRendering();
 }

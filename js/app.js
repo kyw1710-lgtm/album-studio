@@ -3,6 +3,7 @@ import { store, uid, makeTrack } from './store.js';
 import { Engine, stepDur, segmentsWithBars, songBars, activeTake } from './engine.js';
 import { INSTRUMENTS, INSTRUMENT_ORDER, DRUM_ROWS, DRUM_KITS } from './instruments.js';
 import { NOTE_NAMES, DOREMI, SCALES, STRUCTURE } from './theory.js';
+import { expandLoop, classifyTracks } from './expand.js';
 import { encodeWav, decodeWav } from './wav.js';
 import { h, icon, openSheet, field, toast } from './dom.js';
 import { Editor } from './editor.js';
@@ -548,24 +549,44 @@ function openAddSectionSheet() {
         h('b', {}, `'${cur.name}' 복제`), h('small', {}, '지금 구간을 그대로 복사해서 조금만 바꾸기')),
       h('button', {
         class: 'tile block accent',
+        onclick: async () => { await api.close(); openExpandSheet(cur.id); },
+      }, h('b', {}, '✨ 전체 곡으로 확장'), h('small', {}, `'${cur.name}' 루프로 인트로부터 아웃트로까지 64마디 곡을 만들어요`)));
+  });
+}
+
+const expandOpts = { vary: true, transitions: true, finalLift: true };
+function openExpandSheet(srcId) {
+  openSheet('전체 곡으로 확장', (body, api) => {
+    const s = song();
+    const src = s.sections.find(x => x.id === srcId) || section();
+    const o = expandOpts;
+    const roles = classifyTracks(s, src);
+    const ROLE_KO = { drums: '드럼', bass: '베이스', pad: '패드', melody: '멜로디', harmony: '반주' };
+    const used = s.tracks.filter(t => roles.has(t.id) && (src.data[t.id] || []).length);
+    const sec = 60 / s.bpm * 4 * 64;
+    const toggle = (k, label, desc) => h('button', {
+      class: 'tile block' + (o[k] ? ' on' : ''), onclick: () => { o[k] = !o[k]; api.refresh(); },
+    }, h('b', {}, (o[k] ? '✓ ' : '　') + label), h('small', {}, desc));
+    body.append(
+      h('p', { class: 'sub' }, `'${src.name}' 구간을 바탕으로 실제 음원 구성(64마디, 약 ${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초)을 만들어요.`),
+      h('div', { class: 'card', style: 'font-size:13px;line-height:1.7' },
+        '인트로(4) → 벌스(8) → 프리코러스(4) → 코러스(8) → 벌스 → 프리코러스 → 코러스 → 브릿지(8) → 마지막 코러스(8) → 아웃트로(4)'),
+      used.length ? h('p', { class: 'sub' }, '트랙 역할(자동으로 알아냄): ' + used.map(t => `${t.name}=${ROLE_KO[roles.get(t.id)]}`).join(' · ')) : null,
+      toggle('vary', '구간마다 변화 주기', '인트로는 가볍게, 벌스는 덜어내고, 프리코러스는 차오르게, 브릿지는 하프타임, 아웃트로는 서서히 끝나게'),
+      toggle('transitions', '전환 효과', '구간 끝 필인, 프리코러스·브릿지 끝 라이저, 코러스 첫 박 임팩트, 터지기 직전 한 박 정지'),
+      toggle('finalLift', '마지막 코러스 강조', '멜로디를 한 옥타브 위로 겹치고, 크래시·오픈햇을 더해 가장 크게'),
+      h('button', {
+        class: 'btn primary block', style: 'margin-top:12px',
         onclick: async () => {
-          if (!confirm(`'${cur.name}' 구간을 바탕으로 인트로·벌스·프리코러스·코러스·브릿지·아웃트로 구간을 만들고, 곡 구성을 실제 음원 순서(64마디, 약 2분 40초)로 바꿀까요?`)) return;
+          let made;
+          store.update(x => { made = expandLoop(x, src.id, { ...o }, uid).made; });
           await api.close();
-          store.update(x => {
-            const src = x.sections.find(s => s.id === cur.id);
-            const made = {};
-            for (const [name, bars] of STRUCTURE.sections) {
-              const sec = { id: uid(), name, bars, data: fitData(src, bars), lyrics: '' };
-              x.sections.push(sec);
-              made[name] = sec.id;
-            }
-            x.arrangement = STRUCTURE.order.map(n => made[n]);
-          });
-          ui.sectionId = song().arrangement[1];
+          ui.sectionId = made['코러스'];
           renderMain();
-          toast('곡 뼈대를 만들었어요. 구간마다 악기를 빼고 더해서 변화를 주세요');
+          toast('전체 곡을 만들었어요 ▶ 곡 전체 재생으로 들어 보세요. 벌스·브릿지 멜로디는 새로 바꾸면 더 좋아요');
         },
-      }, h('b', {}, '곡 뼈대 만들기'), h('small', {}, '인트로(4) → 벌스(8) → 프리코러스(4) → 코러스(8) → 벌스 → 프리코러스 → 코러스 → 브릿지(8) → 코러스 → 아웃트로(4) · 64마디')));
+      }, '✨ 확장하기'),
+      h('p', { class: 'sub' }, `원래 '${src.name}' 구간은 지워지지 않고 구간 목록에 남아요. 마음에 안 들면 ↶ 로 되돌리면 돼요.`));
   });
 }
 

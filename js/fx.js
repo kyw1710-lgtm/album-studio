@@ -20,7 +20,12 @@ function impulse(ctx) {
     for (let i = 0; i < len; i++) {
       const t = i / len;
       lp += ((Math.random() * 2 - 1) - lp) * (0.65 - 0.5 * t);
-      d[i] = i < pre ? 0 : lp * Math.pow(1 - t, 2.8);
+      d[i] = i < pre ? 0 : lp * Math.pow(1 - t, 2.8) * Math.min(1, (i - pre) / (sr * 0.03));
+    }
+    // 초기 반사음: 벽에서 처음 튕겨 오는 소리 몇 개 (좌우가 다르게) → 실제 방 같은 공간감
+    for (let k = 0; k < 14; k++) {
+      const at = Math.floor(sr * (0.008 + Math.random() * 0.07));
+      d[at] += (Math.random() < 0.5 ? -1 : 1) * (0.5 - k * 0.025);
     }
   }
   irCache.set(ctx, b);
