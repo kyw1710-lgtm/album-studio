@@ -549,7 +549,7 @@ function openAddSectionSheet() {
       h('button', {
         class: 'tile block accent',
         onclick: async () => {
-          if (!confirm(`'${cur.name}' 구간을 바탕으로 인트로·벌스·코러스·브릿지·아웃트로 구간을 만들고, 곡 구성을 그 순서로 바꿀까요?`)) return;
+          if (!confirm(`'${cur.name}' 구간을 바탕으로 인트로·벌스·프리코러스·코러스·브릿지·아웃트로 구간을 만들고, 곡 구성을 실제 음원 순서(64마디, 약 2분 40초)로 바꿀까요?`)) return;
           await api.close();
           store.update(x => {
             const src = x.sections.find(s => s.id === cur.id);
@@ -565,7 +565,7 @@ function openAddSectionSheet() {
           renderMain();
           toast('곡 뼈대를 만들었어요. 구간마다 악기를 빼고 더해서 변화를 주세요');
         },
-      }, h('b', {}, '곡 뼈대 만들기'), h('small', {}, '인트로 → 벌스 → 코러스 → 벌스 → 코러스 → 브릿지 → 코러스 → 아웃트로')));
+      }, h('b', {}, '곡 뼈대 만들기'), h('small', {}, '인트로(4) → 벌스(8) → 프리코러스(4) → 코러스(8) → 벌스 → 프리코러스 → 코러스 → 브릿지(8) → 코러스 → 아웃트로(4) · 64마디')));
   });
 }
 

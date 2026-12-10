@@ -1,6 +1,6 @@
 // 오프라인에서도 열리도록 앱 파일을 저장해 둔다.
 // 인터넷이 되면 항상 최신 파일을 먼저 받고, 안 되면 저장본을 쓴다.
-const CACHE = 'album-studio-v4';
+const CACHE = 'album-studio-v5';
 const ASSETS = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/app.js', './js/dom.js', './js/editor.js', './js/engine.js', './js/guide.js',

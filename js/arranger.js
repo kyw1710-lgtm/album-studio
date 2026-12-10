@@ -55,6 +55,7 @@ export const ARRANGE_STYLES = {
 export function sectionEnergy(name) {
   const n = (name || '').toLowerCase();
   if (/인트로|아웃트로|intro|outro|엔딩/.test(n)) return 'light';
+  if (/프리|pre/.test(n)) return 'mid'; // '프리코러스'가 코러스로 잘못 잡히지 않게 먼저 본다
   if (/코러스|후렴|chorus|hook|훅|드롭|drop/.test(n)) return 'chorus';
   if (/벌스|verse|프리|pre|브릿지|bridge/.test(n)) return 'mid';
   return 'mid';
