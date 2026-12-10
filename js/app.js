@@ -1,0 +1,872 @@
+// 음반 스튜디오: 메인 화면, 탭, 각종 설정 시트
+import { store, uid, makeTrack } from './store.js';
+import { Engine, stepDur, segmentsWithBars, songBars, activeTake } from './engine.js';
+import { INSTRUMENTS, INSTRUMENT_ORDER, DRUM_ROWS, DRUM_KITS } from './instruments.js';
+import { NOTE_NAMES, DOREMI, SCALES, STRUCTURE } from './theory.js';
+import { encodeWav, decodeWav } from './wav.js';
+import { h, icon, openSheet, field, toast } from './dom.js';
+import { Editor } from './editor.js';
+import { VocalEditor } from './vocal-editor.js';
+import { VocalManager } from './vocals.js';
+import { Recorder } from './recorder.js';
+import { Mixer } from './mixer.js';
+import { AlbumView, renderMastered, wavMeta, safeName } from './album.js';
+import { openGuideSheet } from './guide.js';
+import { songToMidi } from './midi.js';
+import { makeZip, readZip } from './zip.js';
+import { db, requestPersist, cleanupAudio } from './db.js';
+
+const $ = s => document.querySelector(s);
+store.load();
+const engine = new Engine();
+const vocals = new VocalManager(store);
+const recorder = new Recorder();
+engine.vocalSource = (track, take) => vocals.bufferFor(track, take);
+
+const ui = { sectionId: null, playMode: 'section', tab: 'compose' };
+const song = () => store.song;
+
+function section() {
+  const s = song();
+  let sec = s.sections.find(x => x.id === ui.sectionId);
+  if (!sec) { sec = s.sections[0]; ui.sectionId = sec.id; }
+  return sec;
+}
+
+const app = {
+  engine, store, vocals, recorder,
+  getSection: section,
+  togglePlay: () => togglePlay(),
+  stopPlayback: () => stopPlayback(),
+  renderTransport: () => renderTransport(),
+  trackOptions: id => openTrackSheet(id),
+  setSection: id => { ui.sectionId = id; renderMain(); editor.refresh(); },
+  undo: () => doUndo(),
+  redo: () => doRedo(),
+  openLyrics: () => openLyricsSheet(),
+  openGuide: () => openGuideSheet(store),
+  downloadBlob: (b, n) => downloadBlob(b, n),
+};
+const editor = new Editor(app);
+const vocalEditor = new VocalEditor(app);
+const mixer = new Mixer(app);
+const albumView = new AlbumView(app);
+
+store.subscribe(() => {
+  engine.syncMix(song());
+  renderMain();
+  editor.refresh();
+  vocalEditor.refresh();
+  if (ui.tab === 'mixer') mixer.render();
+});
+store.onHistory = () => {
+  $('#btn-undo').disabled = !store.canUndo;
+  $('#btn-redo').disabled = !store.canRedo;
+  editor.renderUndo();
+};
+engine.onStateChange = () => { renderTransport(); if (!engine.playing) setWake(false); };
+engine.onEnded = () => {
+  if (vocalEditor.recording) vocalEditor.stopRecording();
+  renderTransport();
+};
+
+function doUndo() {
+  if (store.undo()) { toast('되돌렸어요'); vocals.loadSong(song()); }
+}
+function doRedo() {
+  if (store.redo()) { toast('다시 했어요'); vocals.loadSong(song()); }
+}
+
+// ───────── 재생 ─────────
+let wakeLock = null;
+async function setWake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch { /* 지원하지 않는 환경 */ }
+}
+
+async function togglePlay() {
+  if (vocalEditor.recording) { vocalEditor.stopRecording(); return; }
+  if (engine.playing) { stopPlayback(); return; }
+  if (ui.playMode === 'song' && !song().arrangement.length) {
+    toast('곡 구성이 비어 있어요. 먼저 구간을 추가하세요.');
+    return;
+  }
+  await engine.ensure();
+  engine.syncMix(song());
+  vocals.ensureSong(song()).catch(() => {});
+  engine.play(() => song(), () => ({ mode: ui.playMode, sectionId: section().id, metronome: store.settings.metronome }));
+  setWake(true);
+}
+
+function stopPlayback() {
+  engine.stopBuffer();
+  if (engine.playing) engine.stop();
+  setWake(false);
+  renderTransport();
+}
+
+function renderTransport() {
+  const on = engine.playing;
+  document.querySelectorAll('.js-play').forEach(b => {
+    b.classList.toggle('playing', on);
+    b.replaceChildren(icon(on ? 'stop' : 'play'));
+    b.setAttribute('aria-label', on ? '정지' : '재생');
+  });
+}
+
+// ───────── 메인 화면 ─────────
+function fmtTime(sec) {
+  return `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+}
+
+function arrangementInfo(s) {
+  const bars = songBars(s);
+  return `${bars}마디 · ${fmtTime(bars * 16 * stepDur(s.bpm))}`;
+}
+
+function renderMain() {
+  const s = song();
+  const sec = section();
+  $('#song-name').textContent = s.name;
+  $('#info-chip').replaceChildren(
+    h('b', {}, `${s.bpm} BPM`, store.settings.metronome ? h('span', { class: 'met-dot', title: '메트로놈 켜짐' }) : null),
+    h('small', {}, `${NOTE_NAMES[s.key]} ${SCALES[s.scale].name.split(' ')[0]}${s.swing ? ` · 스윙 ${s.swing}%` : ''} · 설정`));
+  document.querySelectorAll('#play-mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === ui.playMode));
+  $('#btn-undo').disabled = !store.canUndo;
+  $('#btn-redo').disabled = !store.canRedo;
+
+  $('#section-chips').replaceChildren(
+    ...s.sections.map(x => h('button', {
+      class: 'chip' + (x.id === sec.id ? ' active' : ''),
+      'data-sec': x.id,
+      onclick: () => {
+        if (x.id === ui.sectionId) openSectionSheet(x.id);
+        else { ui.sectionId = x.id; renderMain(); }
+      },
+    }, x.name, h('small', {}, `${x.bars}마디`))),
+    h('button', { class: 'chip add', 'aria-label': '구간 추가', onclick: openAddSectionSheet }, '+'));
+
+  const items = segmentsWithBars(s, 'song').map((x, i) => h('span', { class: 'a', 'data-seg': i }, x.sec.name));
+  $('#arr-strip').replaceChildren(...(items.length ? items : [h('span', { class: 'empty' }, '눌러서 곡 순서를 정하세요')]));
+  $('#arr-total').textContent = arrangementInfo(s);
+
+  renderTracks();
+  renderTransport();
+  lastHL = null;
+}
+
+function drawMini(canvas, track, sec) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const ht = canvas.clientHeight;
+  if (!w) return;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(ht * dpr);
+  const g = canvas.getContext('2d');
+  g.scale(dpr, dpr);
+  const empty = text => {
+    g.fillStyle = '#8d95a7';
+    g.font = '12px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, w / 2, ht / 2);
+  };
+  if (track.type === 'vocal') {
+    const take = activeTake(track);
+    const peaks = take && vocals.peaks(take.id, 20);
+    if (!peaks) { empty(take ? '불러오는 중...' : '녹음 없음 · 눌러서 녹음'); return; }
+    const total = Math.max(1, songBars(song()) * 16 * stepDur(song().bpm));
+    const start = take.offset + (take.nudge || 0) / 1000;
+    g.fillStyle = track.color;
+    for (let i = 0; i < peaks.length; i++) {
+      const x = ((start + i / 20) / total) * w;
+      if (x < 0 || x > w) continue;
+      const a = Math.min(1, peaks[i] * 2.5) * (ht / 2 - 2);
+      g.fillRect(x, ht / 2 - a, Math.max(1, w / (total * 20)), a * 2 + 1);
+    }
+    return;
+  }
+  const cols = sec.bars * 16;
+  const cw = w / cols;
+  const notes = sec.data[track.id] || [];
+  g.fillStyle = '#ffffff12';
+  for (let b = 1; b < sec.bars; b++) g.fillRect(Math.round(b * 16 * cw), 0, 1, ht);
+  if (!notes.length) { empty('비어 있음 · 눌러서 찍기'); return; }
+  g.fillStyle = track.color;
+  if (track.type === 'drum') {
+    const rh = ht / DRUM_ROWS.length;
+    for (const n of notes) {
+      const ri = DRUM_ROWS.findIndex(r => r.id === n.r);
+      if (ri < 0 || n.s >= cols) continue;
+      g.globalAlpha = 0.35 + 0.65 * (n.v ?? 0.9);
+      g.fillRect(n.s * cw + 0.5, ri * rh + 0.5, Math.max(cw - 1, 1), Math.max(rh - 1, 1));
+    }
+    g.globalAlpha = 1;
+  } else {
+    const ps = notes.map(n => n.p);
+    let lo = Math.min(...ps) - 1;
+    let hi = Math.max(...ps) + 1;
+    if (hi - lo < 12) { const m = (hi + lo) / 2; lo = m - 6; hi = m + 6; }
+    const rh = ht / (hi - lo + 1);
+    for (const n of notes) {
+      if (n.s >= cols) continue;
+      g.fillRect(n.s * cw + 0.5, (hi - n.p) * rh, Math.max(Math.min(n.l, cols - n.s) * cw - 1, 1), Math.max(rh, 2));
+    }
+  }
+}
+
+function trackSubtitle(tr, sec) {
+  if (tr.type === 'vocal') {
+    const n = tr.takes?.length || 0;
+    return `보컬 · ${n ? `테이크 ${n}개` : '녹음 없음'}`;
+  }
+  const count = (sec.data[tr.id] || []).length;
+  const kind = tr.type === 'drum' ? `드럼 · ${DRUM_KITS[tr.kit]?.name || ''}` : (INSTRUMENTS[tr.instrument]?.name || '');
+  return `${kind} · ${count ? `음 ${count}개` : '비어 있음'}`;
+}
+
+function openTrack(tr) {
+  if (tr.type === 'vocal') vocalEditor.open(tr.id);
+  else editor.open(tr.id);
+}
+
+function renderTracks() {
+  const s = song();
+  const sec = section();
+  const anySolo = s.tracks.some(t => t.solo);
+  const cards = s.tracks.map(tr => {
+    const silent = tr.mute || (anySolo && !tr.solo);
+    const canvas = h('canvas', { class: 'mini' });
+    const vol = h('input', {
+      type: 'range', min: 0, max: 1, step: 0.01, value: tr.volume, 'aria-label': `${tr.name} 볼륨`,
+      oninput: e => {
+        store.update(x => { x.tracks.find(t => t.id === tr.id).volume = +e.target.value; }, { render: false, coalesce: `vol:${tr.id}` });
+        engine.syncMix(song());
+      },
+    });
+    const card = h('div', { class: 'track' + (silent ? ' muted' : ''), style: `--c:${tr.color}` },
+      h('div', { class: 'track-top' },
+        h('button', { class: 'track-main', onclick: () => openTrack(tr) },
+          h('span', { class: 'track-icon' }, icon(tr.type === 'drum' ? 'drum' : tr.type === 'vocal' ? 'mic' : 'note')),
+          h('span', { class: 'track-text' }, h('b', {}, tr.name), h('small', {}, trackSubtitle(tr, sec)))),
+        h('button', { class: 'ms m' + (tr.mute ? ' on' : ''), 'aria-label': '음소거', onclick: () => toggleTrack(tr.id, 'mute') }, 'M'),
+        h('button', { class: 'ms s' + (tr.solo ? ' on' : ''), 'aria-label': '솔로', onclick: () => toggleTrack(tr.id, 'solo') }, 'S'),
+        h('button', { class: 'icon-btn', 'aria-label': '트랙 설정', onclick: () => openTrackSheet(tr.id) }, icon('more'))),
+      h('button', { class: 'mini-btn', 'aria-label': `${tr.name} 편집`, onclick: () => openTrack(tr) }, canvas),
+      h('div', { class: 'vol-row' }, h('span', {}, '볼륨'), vol));
+    card._draw = () => drawMini(canvas, tr, sec);
+    return card;
+  });
+  $('#track-list').replaceChildren(
+    ...cards,
+    h('button', { class: 'add-track', onclick: openAddTrackSheet }, icon('plus'), ' 트랙 추가'),
+    s.tracks.length <= 3
+      ? h('p', { class: 'hint' }, '트랙을 누르면 편집 화면이 열려요. 드럼 → 베이스 → 화음(피아노·패드) → 멜로디 → 보컬 순서로 하나씩 쌓으면 쉬워요.')
+      : null);
+  requestAnimationFrame(() => cards.forEach(c => c._draw()));
+}
+
+function toggleTrack(id, key) {
+  store.update(x => { const t = x.tracks.find(t => t.id === id); t[key] = !t[key]; });
+}
+
+// 재생 중인 구간 표시
+let lastHL = null;
+function highlight(pos) {
+  document.querySelectorAll('#section-chips [data-sec]').forEach(el =>
+    el.classList.toggle('playing', !!pos && !pos.countIn && el.dataset.sec === pos.sectionId));
+  const songMode = ui.playMode === 'song' || vocalEditor.trackId;
+  document.querySelectorAll('#arr-strip [data-seg]').forEach(el =>
+    el.classList.toggle('playing', !!pos && !pos.countIn && songMode && +el.dataset.seg === pos.seg));
+}
+function frame() {
+  const pos = engine.playing ? engine.position() : null;
+  const key = pos ? `${pos.sectionId}:${pos.seg}:${ui.playMode}:${!!pos.countIn}` : '';
+  if (key !== lastHL) { lastHL = key; highlight(pos); }
+  editor.tick(pos);
+  vocalEditor.tick(pos);
+  if (ui.tab === 'mixer') mixer.tick();
+  requestAnimationFrame(frame);
+}
+
+// ───────── 탭 ─────────
+function showTab(t) {
+  ui.tab = t;
+  for (const v of ['compose', 'mixer', 'album']) $(`#view-${v}`).classList.toggle('hidden', v !== t);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (t === 'mixer') mixer.render();
+  if (t === 'album') albumView.render();
+  window.scrollTo(0, 0);
+}
+
+// ───────── 트랙 ─────────
+function openAddTrackSheet() {
+  openSheet('트랙 추가', (body, api) => {
+    const opts = [
+      ['vocal', null, '보컬 (녹음)', '내 목소리 녹음 · 잡음 제거 · 음정 보정'],
+      ['drum', null, '드럼 세트', '킥·스네어·하이햇 등 8가지'],
+      ...INSTRUMENT_ORDER.map(k => ['inst', k, INSTRUMENTS[k].name, INSTRUMENTS[k].desc]),
+    ];
+    body.append(
+      h('p', { class: 'sub' }, '어떤 소리를 쌓을까요?'),
+      h('div', { class: 'grid2' }, opts.map(([type, inst, name, desc]) => h('button', {
+        class: 'tile' + (type === 'vocal' ? ' accent' : ''),
+        onclick: async () => {
+          let tr;
+          store.update(x => { tr = makeTrack(type, inst, x.tracks); x.tracks.push(tr); });
+          await api.close();
+          openTrack(tr);
+        },
+      }, h('b', {}, name), h('small', {}, desc)))));
+  });
+}
+
+const panText = v => (Math.abs(v) < 0.05 ? '가운데' : v < 0 ? `왼쪽 ${Math.round(-v * 100)}` : `오른쪽 ${Math.round(v * 100)}`);
+
+function openTrackSheet(id) {
+  openSheet('트랙 설정', (body, api) => {
+    const tr = song().tracks.find(t => t.id === id);
+    if (!tr) return;
+    const setT = (fn, opts) => store.update(x => fn(x.tracks.find(t => t.id === id)), opts);
+
+    body.append(field('트랙 이름', h('input', {
+      class: 'inp', value: tr.name, maxlength: 30,
+      onchange: e => setT(t => { t.name = e.target.value.trim() || t.name; }),
+    })));
+
+    if (tr.type === 'inst') {
+      body.append(field('악기', h('div', { class: 'grid2' }, INSTRUMENT_ORDER.map(k => h('button', {
+        class: 'tile' + (tr.instrument === k ? ' on' : ''),
+        onclick: () => {
+          setT(t => { t.instrument = k; });
+          engine.preview(song(), song().tracks.find(t => t.id === id), { p: INSTRUMENTS[k].center, l: 4 });
+          api.refresh();
+        },
+      }, h('b', {}, INSTRUMENTS[k].name), h('small', {}, INSTRUMENTS[k].desc))))));
+    }
+    if (tr.type === 'drum') {
+      body.append(field('드럼 소리', h('div', { class: 'grid2' }, Object.entries(DRUM_KITS).map(([k, kit]) => h('button', {
+        class: 'tile' + (tr.kit === k ? ' on' : ''),
+        onclick: () => {
+          setT(t => { t.kit = k; });
+          const t2 = song().tracks.find(t => t.id === id);
+          engine.preview(song(), t2, { r: 'kick' });
+          setTimeout(() => engine.preview(song(), t2, { r: 'snare' }), 250);
+          api.refresh();
+        },
+      }, h('b', {}, kit.name), h('small', {}, kit.desc))))));
+    }
+
+    const panLabel = h('span', { class: 'muted' }, panText(tr.pan));
+    body.append(field(h('span', {}, '좌우 위치 · ', panLabel), h('input', {
+      type: 'range', min: -1, max: 1, step: 0.05, value: tr.pan, style: `--c:${tr.color}`,
+      oninput: e => {
+        setT(t => { t.pan = +e.target.value; }, { render: false, coalesce: `pan:${id}` });
+        engine.syncMix(song());
+        panLabel.textContent = panText(+e.target.value);
+      },
+    })));
+    body.append(h('p', { class: 'sub' }, '리버브·딜레이·밝기는 아래 "믹서" 탭에서 조절해요.'));
+
+    const row = h('div', { class: 'btn-row' },
+      h('button', { class: 'btn', onclick: async () => { await api.close(); duplicateTrack(id); } }, '트랙 복제'));
+    if (tr.type !== 'vocal') {
+      row.append(h('button', {
+        class: 'btn',
+        onclick: () => {
+          if (!confirm('지금 구간에서 이 트랙의 음을 모두 지울까요?')) return;
+          const secId = section().id;
+          store.update(x => { delete x.sections.find(s => s.id === secId).data[id]; });
+          toast('지웠어요');
+        },
+      }, '이 구간 비우기'));
+    }
+    body.append(row, h('button', {
+      class: 'btn danger block', style: 'margin-top:8px',
+      onclick: async () => {
+        if (!confirm(`'${tr.name}' 트랙을 삭제할까요?${tr.type === 'vocal' ? ' 녹음도 함께 지워져요.' : ' 모든 구간의 음이 함께 지워져요.'} (실행 취소로 되돌릴 수 있어요)`)) return;
+        await api.close();
+        store.update(x => {
+          x.tracks = x.tracks.filter(t => t.id !== id);
+          for (const s of x.sections) delete s.data[id];
+        });
+      },
+    }, icon('trash'), ' 트랙 삭제'));
+  });
+}
+
+function duplicateTrack(id) {
+  store.update(x => {
+    const src = x.tracks.find(t => t.id === id);
+    if (!src) return;
+    const copy = { ...JSON.parse(JSON.stringify(src)), ...makeTrack(src.type, src.instrument, x.tracks) };
+    Object.assign(copy, { volume: src.volume, pan: src.pan, reverb: src.reverb, delay: src.delay, tone: src.tone, name: `${src.name} 복사` });
+    if (src.kit) copy.kit = src.kit;
+    if (src.type === 'vocal') { copy.takes = src.takes.map(k => ({ ...k })); copy.activeTake = src.activeTake; copy.vocal = { ...src.vocal }; }
+    x.tracks.splice(x.tracks.indexOf(src) + 1, 0, copy);
+    for (const s of x.sections) if (s.data[id]) s.data[copy.id] = s.data[id].map(n => ({ ...n }));
+  });
+  toast('트랙을 복제했어요');
+}
+
+// ───────── 구간 ─────────
+function nextSectionName(s) {
+  const names = new Set(s.sections.map(x => x.name));
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!names.has(c)) return c;
+  return String(s.sections.length + 1);
+}
+
+// 원래 구간의 음을 새 길이에 맞게 마디 단위로 반복 복사
+function fitData(src, bars) {
+  const data = {};
+  for (const [k, arr] of Object.entries(src.data)) {
+    const out = [];
+    for (let b = 0; b < bars; b++) {
+      const sb = b % src.bars;
+      for (const n of arr) if (n.s >= sb * 16 && n.s < sb * 16 + 16) out.push({ ...n, s: n.s - sb * 16 + b * 16 });
+    }
+    data[k] = out;
+  }
+  return data;
+}
+
+function addSection(copyFrom = null) {
+  let id;
+  const cur = section();
+  store.update(x => {
+    const src = copyFrom ? x.sections.find(s => s.id === copyFrom) : null;
+    const sec = {
+      id: uid(), name: nextSectionName(x), bars: src ? src.bars : cur.bars,
+      data: src ? fitData(src, src.bars) : {}, lyrics: '', chords: src?.chords ? src.chords.map(c => ({ ...c })) : undefined,
+    };
+    const at = src ? x.sections.indexOf(src) + 1 : x.sections.length;
+    x.sections.splice(at, 0, sec);
+    x.arrangement.push(sec.id);
+    id = sec.id;
+  });
+  ui.sectionId = id;
+  renderMain();
+  toast(copyFrom ? '구간을 복제했어요. 조금씩 바꿔서 변화를 주세요' : '새 구간을 만들고 곡 구성 끝에 넣었어요');
+}
+
+function openAddSectionSheet() {
+  openSheet('구간 추가', (body, api) => {
+    const cur = section();
+    body.append(
+      h('button', { class: 'tile block', onclick: async () => { await api.close(); addSection(); } },
+        h('b', {}, '빈 구간'), h('small', {}, '아무것도 없는 새 구간')),
+      h('button', { class: 'tile block', onclick: async () => { await api.close(); addSection(cur.id); } },
+        h('b', {}, `'${cur.name}' 복제`), h('small', {}, '지금 구간을 그대로 복사해서 조금만 바꾸기')),
+      h('button', {
+        class: 'tile block accent',
+        onclick: async () => {
+          if (!confirm(`'${cur.name}' 구간을 바탕으로 인트로·벌스·코러스·브릿지·아웃트로 구간을 만들고, 곡 구성을 그 순서로 바꿀까요?`)) return;
+          await api.close();
+          store.update(x => {
+            const src = x.sections.find(s => s.id === cur.id);
+            const made = {};
+            for (const [name, bars] of STRUCTURE.sections) {
+              const sec = { id: uid(), name, bars, data: fitData(src, bars), lyrics: '' };
+              x.sections.push(sec);
+              made[name] = sec.id;
+            }
+            x.arrangement = STRUCTURE.order.map(n => made[n]);
+          });
+          ui.sectionId = song().arrangement[1];
+          renderMain();
+          toast('곡 뼈대를 만들었어요. 구간마다 악기를 빼고 더해서 변화를 주세요');
+        },
+      }, h('b', {}, '곡 뼈대 만들기'), h('small', {}, '인트로 → 벌스 → 코러스 → 벌스 → 코러스 → 브릿지 → 코러스 → 아웃트로')));
+  });
+}
+
+function hasNotesBeyond(sec, bars) {
+  const end = bars * 16;
+  return Object.values(sec.data).some(arr => arr.some(n => n.s >= end));
+}
+
+function trimSection(sec) {
+  const end = sec.bars * 16;
+  for (const k of Object.keys(sec.data)) {
+    sec.data[k] = sec.data[k].filter(n => n.s < end).map(n => (n.l ? { ...n, l: Math.min(n.l, end - n.s) } : n));
+  }
+  if (sec.chords) sec.chords = sec.chords.filter(c => c.s < end);
+}
+
+function openSectionSheet(id) {
+  openSheet('구간 설정', (body, api) => {
+    const sec = song().sections.find(s => s.id === id);
+    if (!sec) return;
+    const setS = (fn, opts) => store.update(x => fn(x.sections.find(s => s.id === id)), opts);
+    body.append(
+      field('이름', h('input', {
+        class: 'inp', value: sec.name, maxlength: 20,
+        onchange: e => setS(s => { s.name = e.target.value.trim() || s.name; }),
+      })),
+      h('div', { class: 'quick' }, ['인트로', '벌스', '프리코러스', '코러스', '브릿지', '아웃트로'].map(n =>
+        h('button', { class: 'mini-chip', onclick: () => { setS(s => { s.name = n; }); api.refresh(); } }, n))),
+      field('길이', h('div', { class: 'seg wide' }, [1, 2, 4, 8].map(b => h('button', {
+        class: sec.bars === b ? 'on' : '',
+        onclick: () => {
+          if (b < sec.bars && hasNotesBeyond(sec, b) && !confirm(`${b}마디 뒤에 있는 음은 지워져요. 줄일까요?`)) return;
+          setS(s => { s.bars = b; trimSection(s); });
+          api.refresh();
+        },
+      }, `${b}마디`)))),
+      field('이 구간 가사', h('textarea', {
+        class: 'inp area', rows: 4, placeholder: '녹음할 때 화면에 크게 보여줘요',
+        oninput: e => setS(s => { s.lyrics = e.target.value; }, { render: false, coalesce: `ly:${id}` }),
+      }, sec.lyrics || '')),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', onclick: async () => { await api.close(); addSection(id); } }, '구간 복제'),
+        h('button', {
+          class: 'btn',
+          onclick: () => { if (confirm('이 구간의 모든 트랙 음을 지울까요?')) setS(s => { s.data = {}; delete s.chords; }); },
+        }, '모두 비우기')));
+    if (song().sections.length > 1) {
+      body.append(h('button', {
+        class: 'btn danger block', style: 'margin-top:8px',
+        onclick: async () => {
+          if (!confirm(`구간 '${sec.name}'을(를) 삭제할까요?`)) return;
+          await api.close();
+          store.update(x => {
+            x.sections = x.sections.filter(s => s.id !== id);
+            x.arrangement = x.arrangement.filter(a => a !== id);
+            if (!x.arrangement.length) x.arrangement = [x.sections[0].id];
+          });
+        },
+      }, icon('trash'), ' 구간 삭제'));
+    }
+  });
+}
+
+function openArrangementSheet() {
+  openSheet('곡 구성', (body, api) => {
+    const s = song();
+    const move = (i, d) => store.update(x => {
+      const a = x.arrangement;
+      [a[i], a[i + d]] = [a[i + d], a[i]];
+    });
+    body.append(h('p', { class: 'sub' }, '구간을 재생할 순서대로 쌓아요. "전체 곡" 재생, 보컬 녹음, WAV 내보내기가 이 순서를 따라요.'));
+    const list = h('div');
+    s.arrangement.forEach((id, i) => {
+      const sec = s.sections.find(x => x.id === id);
+      if (!sec) return;
+      list.append(h('div', { class: 'list-item' },
+        h('span', { class: 'num' }, String(i + 1)),
+        h('span', { class: 'grow' }, h('b', {}, sec.name), ' ', h('small', {}, `${sec.bars}마디`)),
+        h('button', { class: 'icon-btn', 'aria-label': '위로', disabled: i === 0, onclick: () => { move(i, -1); api.refresh(); } }, icon('up')),
+        h('button', { class: 'icon-btn', 'aria-label': '아래로', disabled: i === s.arrangement.length - 1, onclick: () => { move(i, 1); api.refresh(); } }, icon('down')),
+        h('button', { class: 'icon-btn', 'aria-label': '빼기', onclick: () => { store.update(x => { x.arrangement.splice(i, 1); }); api.refresh(); } }, icon('x'))));
+    });
+    if (!s.arrangement.length) list.append(h('p', { class: 'hint' }, '아직 비어 있어요. 아래에서 구간을 추가하세요.'));
+    body.append(
+      list,
+      h('div', { class: 'label', style: 'margin-top:14px' }, h('span', {}, '맨 뒤에 추가'), h('span', {}, arrangementInfo(song()))),
+      h('div', { class: 'chips wrap' }, s.sections.map(sec => h('button', {
+        class: 'chip',
+        onclick: () => { store.update(x => { x.arrangement.push(sec.id); }); api.refresh(); },
+      }, `+ ${sec.name}`, h('small', {}, `${sec.bars}마디`)))));
+  });
+}
+
+function openLyricsSheet() {
+  openSheet('가사', (body) => {
+    const s = song();
+    const order = [];
+    for (const id of s.arrangement) if (!order.includes(id)) order.push(id);
+    for (const x of s.sections) if (!order.includes(x.id)) order.push(x.id);
+    body.append(h('p', { class: 'sub' }, '구간마다 가사를 적어요. 같은 구간이 여러 번 나오면 가사도 반복돼요. 녹음할 때 화면에 크게 보여주고, 음반 파일에도 들어가요.'));
+    for (const id of order) {
+      const sec = s.sections.find(x => x.id === id);
+      body.append(field(`${sec.name} · ${sec.bars}마디`, h('textarea', {
+        class: 'inp area', rows: 4,
+        oninput: e => store.update(x => { x.sections.find(y => y.id === id).lyrics = e.target.value; }, { render: false, coalesce: `ly:${id}` }),
+      }, sec.lyrics || '')));
+    }
+  });
+}
+
+// ───────── 노래 ─────────
+function openSongSettings() {
+  openSheet('노래 설정', (body) => {
+    const s = song();
+    const bpmVal = h('div', { class: 'val' }, String(s.bpm));
+    const range = h('input', { type: 'range', min: 50, max: 200, step: 1, value: s.bpm, oninput: e => setBpm(+e.target.value, false) });
+    function setBpm(v, updRange = true) {
+      v = Math.max(50, Math.min(200, Math.round(v)));
+      store.update(x => { x.bpm = v; }, { coalesce: 'bpm' });
+      bpmVal.textContent = v;
+      if (updRange) range.value = v;
+    }
+    let taps = [];
+    const swingLabel = h('span', { class: 'muted' }, `${s.swing}%`);
+    const met = store.settings.metronome;
+    body.append(
+      field('노래 제목', h('input', {
+        class: 'inp', value: s.name, maxlength: 40,
+        onchange: e => store.update(x => { x.name = e.target.value.trim() || x.name; }),
+      })),
+      field('빠르기 (BPM)',
+        h('div', { class: 'stepper' },
+          h('button', { class: 'btn', 'aria-label': '느리게', onclick: () => setBpm(song().bpm - 1) }, '−'),
+          bpmVal,
+          h('button', { class: 'btn', 'aria-label': '빠르게', onclick: () => setBpm(song().bpm + 1) }, '+')),
+        range,
+        h('button', {
+          class: 'btn block',
+          onclick: () => {
+            const now = performance.now();
+            taps = taps.filter(t => now - t < 2500);
+            taps.push(now);
+            if (taps.length >= 3) setBpm(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
+            else if (taps.length === 1) toast('원하는 박자에 맞춰 계속 눌러주세요');
+          },
+        }, '박자에 맞춰 누르기 (탭 템포)')),
+      h('div', { class: 'opt-row' },
+        h('span', {}, '메트로놈', h('small', {}, ' 재생할 때 박자 소리')),
+        h('button', {
+          class: 'toggle' + (met ? ' on' : ''),
+          onclick: e => {
+            store.updateState(st => { st.settings.metronome = !st.settings.metronome; });
+            e.target.classList.toggle('on', store.settings.metronome);
+            e.target.textContent = store.settings.metronome ? '켜짐' : '꺼짐';
+          },
+        }, met ? '켜짐' : '꺼짐')),
+      field(h('span', {}, '스윙 (리듬 출렁임) · ', swingLabel), h('input', {
+        type: 'range', min: 0, max: 60, step: 5, value: s.swing,
+        oninput: e => { swingLabel.textContent = `${e.target.value}%`; store.update(x => { x.swing = +e.target.value; }, { render: false, coalesce: 'swing' }); },
+        onchange: () => store.emit(),
+      }), h('p', { class: 'sub' }, '0%는 딱딱 맞는 리듬, 올릴수록 힙합·재즈처럼 그루브가 생겨요.')),
+      field('키 (으뜸음)', h('select', {
+        class: 'inp', onchange: e => store.update(x => { x.key = +e.target.value; }),
+      }, NOTE_NAMES.map((n, i) => h('option', { value: i, selected: i === s.key }, `${n} (${DOREMI[i]})`)))),
+      field('스케일', h('select', {
+        class: 'inp', onchange: e => store.update(x => { x.scale = e.target.value; }),
+      }, Object.entries(SCALES).map(([k, v]) => h('option', { value: k, selected: k === s.scale }, v.name)))),
+      h('p', { class: 'sub' }, '키와 스케일은 피아노롤의 "스케일 음만", 코드 진행 도우미, 그리고 목소리 음정 보정의 기준이 돼요.'));
+  });
+}
+
+function switchSong(id) {
+  stopPlayback();
+  ui.sectionId = null;
+  store.setCurrent(id);
+  vocals.loadSong(song());
+}
+
+const fmtDate = t => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function exportFullBackup() {
+  toast('녹음까지 포함한 백업을 만드는 중...');
+  const files = [{ name: 'project.json', data: store.exportJSON() }];
+  for (const id of store.usedTakeIds()) {
+    const r = await db.get('audio', `raw:${id}`).catch(() => null);
+    if (r) files.push({ name: `audio/${id}.wav`, data: encodeWav([r.data], r.sr, { trim: false, normalize: false }) });
+  }
+  for (const a of store.state.albums) {
+    if (!a.coverKey) continue;
+    const b = await db.get('files', a.coverKey).catch(() => null);
+    if (b) files.push({ name: `covers/${encodeURIComponent(a.coverKey)}.jpg`, data: b });
+  }
+  const zip = await makeZip(files);
+  downloadBlob(zip, `음반스튜디오_전체백업_${new Date().toISOString().slice(0, 10)}.zip`);
+}
+
+async function importBackup(f) {
+  if (/\.zip$/i.test(f.name)) {
+    const map = readZip(await f.arrayBuffer());
+    const proj = map.get('project.json');
+    if (!proj) throw new Error('project.json이 없어요');
+    const n = store.importData(JSON.parse(new TextDecoder().decode(proj)));
+    for (const [name, bytes] of map) {
+      if (name.startsWith('audio/')) {
+        const id = name.slice(6, -4);
+        const { sr, data } = decodeWav(bytes.slice().buffer);
+        await db.put('audio', `raw:${id}`, { sr, data });
+      } else if (name.startsWith('covers/')) {
+        await db.put('files', decodeURIComponent(name.slice(7, -4)), new Blob([bytes.slice()], { type: 'image/jpeg' }));
+      }
+    }
+    return n;
+  }
+  return store.importData(JSON.parse(await f.text()));
+}
+
+function openSongsSheet() {
+  openSheet('내 노래', (body, api) => {
+    const cur = store.state.currentId;
+    const songs = [...store.state.songs].sort((a, b) => b.updatedAt - a.updatedAt);
+    for (const s of songs) {
+      body.append(h('div', { class: 'list-item' + (s.id === cur ? ' current' : '') },
+        h('button', { class: 'grow', onclick: async () => { await api.close(); switchSong(s.id); } },
+          h('b', {}, s.name), h('br'), h('small', {}, `${s.bpm} BPM · ${fmtDate(s.updatedAt)} 수정`)),
+        h('button', {
+          class: 'icon-btn', 'aria-label': `${s.name} 삭제`,
+          onclick: () => {
+            if (!confirm(`'${s.name}'을(를) 삭제할까요? 되돌릴 수 없어요.`)) return;
+            if (s.id === cur) { stopPlayback(); ui.sectionId = null; }
+            store.deleteSong(s.id);
+            api.refresh();
+          },
+        }, icon('trash'))));
+    }
+    const fileInp = h('input', {
+      type: 'file', accept: '.json,.zip,application/json,application/zip', class: 'hidden',
+      onchange: async e => {
+        const f = e.target.files[0];
+        if (!f) return;
+        try {
+          const n = await importBackup(f);
+          toast(`${n}곡을 불러왔어요`);
+          api.refresh();
+        } catch (err) {
+          alert('불러오지 못했어요: ' + err.message);
+        }
+      },
+    });
+    body.append(
+      h('button', {
+        class: 'btn primary block', style: 'margin-top:12px',
+        onclick: async () => { await api.close(); stopPlayback(); ui.sectionId = null; store.addSong(); toast('새 노래를 만들었어요'); },
+      }, icon('plus'), ' 새 노래 만들기'),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', onclick: async () => { await api.close(); openLyricsSheet(); } }, icon('lyrics'), ' 가사'),
+        h('button', { class: 'btn', onclick: async () => { await api.close(); openGuideSheet(store); } }, icon('book'), ' 출시 가이드')),
+      h('div', { class: 'label', style: 'margin-top:18px' }, h('span', {}, '백업 (폰을 바꾸거나 앱을 지우기 전에)')),
+      h('div', { class: 'btn-row' },
+        h('button', { class: 'btn', onclick: () => exportFullBackup().catch(e => alert(e.message)) }, '전체 백업 (녹음 포함)'),
+        h('button', {
+          class: 'btn',
+          onclick: () => downloadBlob(new Blob([store.exportJSON()], { type: 'application/json' }), `음반스튜디오_백업_${new Date().toISOString().slice(0, 10)}.json`),
+        }, '가벼운 백업 (악보만)')),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => fileInp.click() }, '백업 불러오기'),
+      fileInp);
+  });
+}
+
+function openExportSheet() {
+  openSheet('내보내기', (body) => {
+    const s = song();
+    const out = h('div');
+    const stat = h('small', { class: 'muted' });
+    const btn = h('button', {
+      class: 'btn primary block',
+      onclick: async () => {
+        btn.disabled = true;
+        stopPlayback();
+        try {
+          const r = await renderMastered(song(), vocals, (p, label) => { btn.textContent = `${label}... ${Math.round(p * 100)}%`; });
+          const name = safeName(song().name) + '.wav';
+          const blob = encodeWav(r.channels, r.sr, { meta: wavMeta(song(), store.album?.songIds.includes(song().id) ? store.album : null) });
+          const file = new File([blob], name, { type: 'audio/wav' });
+          const url = URL.createObjectURL(blob);
+          const canShare = !!navigator.canShare && navigator.canShare({ files: [file] });
+          const st = r.stats;
+          out.replaceChildren(
+            h('audio', { controls: true, src: url, class: 'player' }),
+            h('div', { class: 'btn-row' },
+              h('a', { class: 'btn primary', href: url, download: name }, icon('download'), ' 저장'),
+              canShare ? h('button', {
+                class: 'btn', onclick: () => navigator.share({ files: [file], title: song().name }).catch(() => {}),
+              }, icon('share'), ' 공유') : null),
+            h('p', { class: 'sub' }, `${name} · ${(blob.size / 1048576).toFixed(1)}MB · 44.1kHz 16비트 스테레오`),
+            h('p', { class: 'ok' }, `마스터링: ${st.before.toFixed(1)} → ${st.after.toFixed(1)} LUFS · 트루 피크 ${st.truePeakDb.toFixed(1)} dBTP`));
+          btn.textContent = '다시 만들기';
+        } catch (e) {
+          console.error(e);
+          toast('만들기에 실패했어요: ' + e.message);
+          btn.textContent = 'WAV 만들기';
+        }
+        btn.disabled = false;
+      },
+    }, 'WAV 만들기 (마스터링 포함)');
+    const target = s.master.target;
+    stat.textContent = target == null ? '음량 맞춤: 끔 (믹서 탭에서 바꿀 수 있어요)' : `음량 맞춤: ${target} LUFS, 최대 -1dBTP (믹서 탭에서 바꿀 수 있어요)`;
+    body.append(
+      h('p', { class: 'sub' }, `"곡 구성" 순서대로 전체 곡을 파일 하나로 만들어요. (${arrangementInfo(s)})`),
+      stat, btn, out,
+      h('div', { class: 'label', style: 'margin-top:16px' }, h('span', {}, '다른 형식')),
+      h('button', {
+        class: 'btn block',
+        onclick: () => { downloadBlob(songToMidi(song()), safeName(song().name) + '.mid'); toast('MIDI 파일을 저장했어요 (보컬은 빠져요)'); },
+      }, icon('keys'), ' MIDI 파일 (다른 작곡 프로그램용)'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => showTabFromSheet('album') }, icon('disc'), ' 여러 곡을 음반으로 묶기 → 음반 탭'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => openGuideSheet(store) }, icon('book'), ' 출시하려면? 출시 가이드 보기'));
+  });
+}
+
+async function showTabFromSheet(t) {
+  history.back();
+  await new Promise(r => setTimeout(r, 50));
+  showTab(t);
+}
+
+// ───────── 시작 ─────────
+function init() {
+  $('#btn-songs').append(icon('menu'));
+  $('#btn-export').append(icon('download'));
+  $('#btn-undo').append(icon('undo'));
+  $('#btn-redo').append(icon('redo'));
+  $('#btn-songs').addEventListener('click', openSongsSheet);
+  $('#btn-export').addEventListener('click', openExportSheet);
+  $('#btn-undo').addEventListener('click', doUndo);
+  $('#btn-redo').addEventListener('click', doRedo);
+  $('#song-name').addEventListener('click', openSongSettings);
+  $('#info-chip').addEventListener('click', openSongSettings);
+  $('#btn-play').addEventListener('click', togglePlay);
+  $('#arr-strip').addEventListener('click', openArrangementSheet);
+  document.querySelectorAll('#play-mode button').forEach(b => b.addEventListener('click', () => {
+    ui.playMode = b.dataset.mode;
+    renderMain();
+  }));
+  document.querySelectorAll('#tabs button').forEach(b => {
+    b.prepend(icon(b.dataset.icon));
+    b.addEventListener('click', () => showTab(b.dataset.tab));
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      store.flush();
+      if (vocalEditor.recording) vocalEditor.stopRecording();
+      else stopPlayback();
+    }
+  });
+  window.addEventListener('pagehide', () => store.flush());
+  window.addEventListener('keydown', e => {
+    if (e.target.matches('input, textarea, select')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+    else if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  });
+  let rt = null;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderTracks, 150); });
+
+  renderMain();
+  showTab('compose');
+  requestAnimationFrame(frame);
+  vocals.onChange(() => { if (song().tracks.some(t => t.type === 'vocal')) renderTracks(); });
+  vocals.loadSong(song());
+  requestPersist();
+  cleanupAudio(store.usedTakeIds());
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+
+init();
