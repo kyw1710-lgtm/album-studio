@@ -52,7 +52,8 @@ export class Mixer {
         this.slider('좌우', t.pan, -1, 1, 0.05, v => set(t.id, 'pan', v), panFmt, t.color),
         this.slider('리버브', t.reverb, 0, 1, 0.01, v => set(t.id, 'reverb', v), pct, t.color),
         this.slider('딜레이', t.delay, 0, 1, 0.01, v => set(t.id, 'delay', v), pct, t.color),
-        this.slider('밝기', t.tone, 0, 1, 0.01, v => set(t.id, 'tone', v), v => (v > 0.97 ? '원음' : pct(v)), t.color));
+        this.slider('밝기', t.tone, 0, 1, 0.01, v => set(t.id, 'tone', v), v => (v > 0.97 ? '원음' : pct(v)), t.color),
+        t.type === 'inst' ? this.slider('펌핑', t.pump || 0, 0, 1, 0.01, v => set(t.id, 'pump', v), v => (v < 0.01 ? '끔' : pct(v)), t.color) : null);
     });
 
     const m = song.master;

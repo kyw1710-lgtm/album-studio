@@ -421,7 +421,8 @@ function duplicateTrack(id) {
 }
 
 // ───────── 자동 편곡 ─────────
-const arrangeOpts = { style: 'pop', win: 16, scope: 'section', parts: { chords: true, pad: true, bass: true, drums: true } };
+const arrangeOpts = { style: 'pop', win: 16, scope: 'section', setBpm: false, replaceDrums: false, parts: { chords: true, pad: true, arp: true, bass: true, drums: true } };
+const hasVocalTakes = s => s.tracks.some(t => t.type === 'vocal' && (t.takes || []).length);
 
 // 보컬 녹음에서 음정을 읽어 구간별 음표로
 async function sungMelody(vocalTrackId) {
@@ -464,9 +465,13 @@ function openArrangeSheet(prefId) {
       field('편곡 스타일', h('div', { class: 'grid2' }, Object.entries(ARRANGE_STYLES).map(([k, st]) => h('button', {
         class: 'tile' + (o.style === k ? ' on' : ''), onclick: () => { o.style = k; api.refresh(); },
       }, h('b', {}, st.name), h('small', {}, st.desc))))),
+      field('빠르기', hasVocalTakes(s)
+        ? h('p', { class: 'sub' }, `녹음한 노래가 있어서 빠르기(${s.bpm} BPM)는 그대로 둬요.`)
+        : h('button', { class: 'toggle' + (o.setBpm ? ' on' : ''), onclick: () => { o.setBpm = !o.setBpm; api.refresh(); } },
+          (o.setBpm ? '✓ ' : '') + `장르 추천 빠르기로 (${s.bpm} → ${ARRANGE_STYLES[o.style].bpm} BPM)`)),
       field('코드 바꾸는 빈도', seg([[16, '1마디마다'], [8, '반 마디마다']], () => o.win, v => { o.win = v; })),
       field('범위', seg([['section', `'${sec.name}' 구간만`], ['all', '모든 구간']], () => o.scope, v => { o.scope = v; })),
-      field('채울 파트', h('div', { class: 'chips wrap' }, [['chords', '화음'], ['pad', '패드'], ['bass', '베이스'], ['drums', '드럼']].map(([k, l]) =>
+      field('채울 파트', h('div', { class: 'chips wrap' }, [['chords', '화음'], ['pad', '패드'], ['arp', '아르페지오'], ['bass', '베이스'], ['drums', '드럼']].map(([k, l]) =>
         h('button', { class: 'toggle' + (o.parts[k] ? ' on' : ''), onclick: () => { o.parts[k] = !o.parts[k]; api.refresh(); } }, (o.parts[k] ? '✓ ' : '') + l)))),
       h('button', {
         class: 'btn primary block', style: 'margin-top:12px',
@@ -482,6 +487,7 @@ function openArrangeSheet(prefId) {
             }
             store.update(x => {
               const id = sungMap ? applySungMelody(x, sungMap) : melId;
+              if (o.setBpm && !hasVocalTakes(x)) x.bpm = ARRANGE_STYLES[o.style].bpm;
               summary = arrangeSong(x, { ...o, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
             });
           } catch (err) {
@@ -495,7 +501,9 @@ function openArrangeSheet(prefId) {
           toast(`편곡 완료 · ${summary[0]}${melId.startsWith('vocal:') ? ' · 노래에서 읽은 음은 "멜로디 (노래에서)" 트랙에 있어요' : ''}`);
         },
       }, '✨ 자동 편곡하기'),
-      h('p', { class: 'sub' }, '직접 만든 드럼이 있으면 그대로 두고 빈 구간만 채워요. 자동으로 만든 트랙은 이름에 "(자동)"이 붙고, 다시 편곡하면 그 트랙만 새로 바뀌어요.'));
+      h('button', { class: 'toggle' + (o.replaceDrums ? ' on' : ''), style: 'margin-top:10px', onclick: () => { o.replaceDrums = !o.replaceDrums; api.refresh(); } },
+        (o.replaceDrums ? '✓ ' : '') + '내 드럼도 장르 비트로 바꾸기'),
+      h('p', { class: 'sub' }, '이 옵션을 끄면 직접 만든 드럼은 그대로 두고 빈 구간만 채워요. 자동으로 만든 트랙은 이름에 "(자동)"이 붙고, 다시 편곡하면 그 트랙만 새로 바뀌어요.'));
   });
 }
 
@@ -554,42 +562,72 @@ function openAddSectionSheet() {
   });
 }
 
-const expandOpts = { vary: true, transitions: true, finalLift: true };
+const expandOpts = { vary: true, transitions: true, finalLift: true, genre: '', setBpm: false, replaceDrums: true };
 function openExpandSheet(srcId) {
   openSheet('전체 곡으로 확장', (body, api) => {
     const s = song();
     const src = s.sections.find(x => x.id === srcId) || section();
     const o = expandOpts;
     const roles = classifyTracks(s, src);
-    const ROLE_KO = { drums: '드럼', bass: '베이스', pad: '패드', melody: '멜로디', harmony: '반주' };
+    const ROLE_KO = { drums: '드럼', bass: '베이스', pad: '패드', arp: '아르페지오', melody: '멜로디', harmony: '반주' };
     const used = s.tracks.filter(t => roles.has(t.id) && (src.data[t.id] || []).length);
-    const sec = 60 / s.bpm * 4 * 64;
+    // 장르 편곡에 쓸 기준: 멜로디 → 없으면 음이 가장 많은 반주 → 없으면 전에 찾아 둔 코드
+    const pick = r => used.filter(t => roles.get(t.id) === r).sort((x, y) => (src.data[y.id] || []).length - (src.data[x.id] || []).length)[0];
+    const guide = pick('melody') || pick('harmony');
+    const canGenre = !!guide || !!src.chords?.length;
+    if (!canGenre) o.genre = '';
+    const bpm = o.genre && o.setBpm && !hasVocalTakes(s) ? ARRANGE_STYLES[o.genre].bpm : s.bpm;
+    const sec = 60 / bpm * 4 * 64;
     const toggle = (k, label, desc) => h('button', {
       class: 'tile block' + (o[k] ? ' on' : ''), onclick: () => { o[k] = !o[k]; api.refresh(); },
     }, h('b', {}, (o[k] ? '✓ ' : '　') + label), h('small', {}, desc));
-    body.append(
+    const genreTile = (k, name, desc) => h('button', {
+      class: 'tile' + (o.genre === k ? ' on' : ''), disabled: k && !canGenre, onclick: () => { o.genre = k; api.refresh(); },
+    }, h('b', {}, name), h('small', {}, desc));
+    body.append(...[
       h('p', { class: 'sub' }, `'${src.name}' 구간을 바탕으로 실제 음원 구성(64마디, 약 ${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초)을 만들어요.`),
       h('div', { class: 'card', style: 'font-size:13px;line-height:1.7' },
         '인트로(4) → 벌스(8) → 프리코러스(4) → 코러스(8) → 벌스 → 프리코러스 → 코러스 → 브릿지(8) → 마지막 코러스(8) → 아웃트로(4)'),
       used.length ? h('p', { class: 'sub' }, '트랙 역할(자동으로 알아냄): ' + used.map(t => `${t.name}=${ROLE_KO[roles.get(t.id)]}`).join(' · ')) : null,
-      toggle('vary', '구간마다 변화 주기', '인트로는 가볍게, 벌스는 덜어내고, 프리코러스는 차오르게, 브릿지는 하프타임, 아웃트로는 서서히 끝나게'),
-      toggle('transitions', '전환 효과', '구간 끝 필인, 프리코러스·브릿지 끝 라이저, 코러스 첫 박 임팩트, 터지기 직전 한 박 정지'),
+      field('장르', h('div', { class: 'grid2' },
+        genreTile('', '내 악기 그대로', '루프에 있는 악기만으로 확장'),
+        Object.entries(ARRANGE_STYLES).map(([k, g]) => genreTile(k, g.name, g.desc))),
+        canGenre ? (o.genre ? h('p', { class: 'sub' }, '확장한 뒤 그 장르의 화음·패드·아르페지오·베이스·드럼을 구간마다 알맞게 채워요. 직접 친 베이스는 그대로 둬요.') : null)
+          : h('p', { class: 'sub' }, '장르 편곡은 멜로디나 화음이 있는 루프에서 할 수 있어요.')),
+      o.genre && !hasVocalTakes(s) ? h('button', { class: 'toggle' + (o.setBpm ? ' on' : ''), onclick: () => { o.setBpm = !o.setBpm; api.refresh(); } },
+        (o.setBpm ? '✓ ' : '') + `장르 추천 빠르기로 (${s.bpm} → ${ARRANGE_STYLES[o.genre].bpm} BPM)`) : null,
+      o.genre ? h('button', { class: 'toggle' + (o.replaceDrums ? ' on' : ''), onclick: () => { o.replaceDrums = !o.replaceDrums; api.refresh(); } },
+        (o.replaceDrums ? '✓ ' : '') + '드럼도 장르 비트로 바꾸기') : null,
+      toggle('vary', '구간마다 변화 주기', '인트로는 가볍게, 벌스는 덜어내고 멜로디를 낮게, 프리코러스는 차오르게, 브릿지는 화음을 길게 깔고, 아웃트로는 서서히'),
+      toggle('transitions', '자연스러운 연결', '4마디마다 작은 필인과 베이스 연결음, 구간 끝 필인, 라이저·임팩트, 터지기 직전 한 박 정지'),
       toggle('finalLift', '마지막 코러스 강조', '멜로디를 한 옥타브 위로 겹치고, 크래시·오픈햇을 더해 가장 크게'),
       h('button', {
         class: 'btn primary block', style: 'margin-top:12px',
         onclick: async () => {
           let made;
-          store.update(x => { made = expandLoop(x, src.id, { ...o }, uid).made; });
+          try {
+            store.update(x => {
+              if (o.genre && o.setBpm && !hasVocalTakes(x)) x.bpm = ARRANGE_STYLES[o.genre].bpm;
+              made = expandLoop(x, src.id, { ...o, genre: o.genre || null }, uid).made;
+              if (o.genre) {
+                arrangeSong(x, {
+                  style: o.genre, win: 16, scope: 'all', melodyId: guide?.id || null, replaceDrums: o.replaceDrums,
+                  parts: { chords: true, pad: true, arp: true, bass: true, drums: true },
+                });
+              }
+            });
+          } catch (err) { store.undo(); toast(err.message); return; } // 반쯤 바뀐 상태를 남기지 않는다
           await api.close();
+          engine.syncMix(song());
           ui.sectionId = made['코러스'];
           renderMain();
-          toast('전체 곡을 만들었어요 ▶ 곡 전체 재생으로 들어 보세요. 벌스·브릿지 멜로디는 새로 바꾸면 더 좋아요');
+          toast(`전체 곡을 만들었어요${o.genre ? ` (${ARRANGE_STYLES[o.genre].name})` : ''} ▶ 전체 곡 재생으로 들어 보세요`);
         },
       }, '✨ 확장하기'),
-      h('p', { class: 'sub' }, `원래 '${src.name}' 구간은 지워지지 않고 구간 목록에 남아요. 마음에 안 들면 ↶ 로 되돌리면 돼요.`));
+      h('p', { class: 'sub' }, `원래 '${src.name}' 구간은 지워지지 않고 구간 목록에 남아요. 마음에 안 들면 ↶ 로 되돌리면 돼요. 벌스·브릿지 멜로디를 새로 바꾸면 더 진짜 곡 같아져요.`),
+    ].filter(Boolean));
   });
 }
-
 function hasNotesBeyond(sec, bars) {
   const end = bars * 16;
   return Object.values(sec.data).some(arr => arr.some(n => n.s >= end));

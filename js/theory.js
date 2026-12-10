@@ -50,12 +50,18 @@ export const CHORD_STYLES = [
   { id: 'beat', name: '박자마다' },
   { id: 'eighth', name: '8분 리듬' },
   { id: 'arp', name: '아르페지오' },
+  { id: 'arp16', name: '빠른 아르페지오' },
+  { id: 'synco', name: 'K팝 당김음' },
+  { id: 'offbeat', name: 'EDM 엇박' },
 ];
 export const BASS_STYLES = [
   { id: 'hold', name: '길게' },
   { id: 'eighth', name: '8분 반복' },
   { id: 'octave', name: '옥타브 점프' },
   { id: 'groove', name: '그루브' },
+  { id: 'synco', name: 'K팝 당김음' },
+  { id: 'offbeat', name: 'EDM 엇박' },
+  { id: 'trap808', name: '808 리듬' },
 ];
 
 // 7음 스케일이 아니면 가까운 메이저/마이너로 화음을 만든다
@@ -121,9 +127,16 @@ export function chordNotes(chords, style, center) {
       for (let s = c.s; s < c.s + c.l; s += step) {
         for (const p of pitches) notes.push({ s, p, l: Math.min(step, c.s + c.l - s) });
       }
-    } else if (style === 'arp') {
+    } else if (style === 'arp' || style === 'arp16') {
+      const step = style === 'arp' ? 2 : 1;
       const seq = [...pitches, r + 12, ...pitches.slice(1).reverse()];
-      for (let s = c.s, k = 0; s < c.s + c.l; s += 2, k++) notes.push({ s, p: seq[k % seq.length], l: 2 });
+      for (let s = c.s, k = 0; s < c.s + c.l; s += step, k++) notes.push({ s, p: seq[k % seq.length], l: step });
+    } else if (style === 'synco' || style === 'offbeat') {
+      // synco: K팝식 당김음 (1박, 2박 반, 4박) / offbeat: EDM 엇박 (8분음표 뒤)
+      const hits = style === 'synco' ? [[0, 3], [6, 2], [10, 2], [12, 3]] : [[2, 2], [6, 2], [10, 2], [14, 2]];
+      for (let b = c.s; b < c.s + c.l; b += 16) {
+        for (const [o, l] of hits) if (b + o < c.s + c.l) for (const p of pitches) notes.push({ s: b + o, p, l: Math.min(l, c.s + c.l - b - o) });
+      }
     }
   }
   return notes;
@@ -140,6 +153,15 @@ export function bassNotes(chords, style, center = 40) {
       for (let s = c.s; s < end; s += 2) notes.push({ s, p: r, l: 2 });
     } else if (style === 'octave') {
       for (let s = c.s, k = 0; s < end; s += 2, k++) notes.push({ s, p: k % 2 ? r + 12 : r, l: 2 });
+    } else if (style === 'offbeat' || style === 'synco' || style === 'trap808') {
+      const pat = {
+        offbeat: [[2, 2, 0], [6, 2, 0], [10, 2, 0], [14, 2, 0]],
+        synco: [[0, 3, 0], [3, 2, 12], [6, 3, 0], [10, 2, 0], [12, 2, 12], [14, 2, 0]],
+        trap808: [[0, 7, 0], [7, 3, 0], [10, 6, 0]],
+      }[style];
+      for (let s = c.s; s < end; s += 16) {
+        for (const [o, l, add] of pat) if (s + o < end) notes.push({ s: s + o, p: r + add, l: Math.min(l, end - s - o) });
+      }
     } else if (style === 'groove') {
       for (let s = c.s; s < end; s += 16) {
         for (const [o, l, add] of [[0, 3, 0], [3, 3, 0], [6, 2, 7], [8, 3, 0], [11, 2, 0], [14, 2, 12]]) {

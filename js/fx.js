@@ -104,7 +104,10 @@ export function buildChannel(ctx, dest, fx, song, track) {
   const vol = gainNode(ctx, trackGain(song, track));
   const pan = ctx.createStereoPanner();
   pan.pan.value = track.pan || 0;
-  last.connect(tone).connect(vol).connect(pan).connect(dest);
+  // 펌핑(사이드체인): 킥이 칠 때마다 잠깐 소리를 눌렀다가 다시 올린다 (EDM·K팝의 "출렁임")
+  const duck = gainNode(ctx, 1);
+  input.duck = duck;
+  last.connect(duck).connect(tone).connect(vol).connect(pan).connect(dest);
   const rev = gainNode(ctx, track.reverb || 0);
   const del = gainNode(ctx, track.delay || 0);
   pan.connect(rev).connect(fx.revIn);

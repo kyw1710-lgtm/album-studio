@@ -83,6 +83,7 @@ export function normalizeSong(raw) {
       reverb: clamp(t.reverb, 0, 1, type === 'drum' ? 0.04 : 0.12),
       delay: clamp(t.delay, 0, 1, 0),
       tone: clamp(t.tone, 0, 1, 1),
+      pump: clamp(t.pump, 0, 1, 0),
     };
     if (type === 'drum') n.kit = DRUM_KITS[t.kit] ? t.kit : 'basic';
     if (type === 'vocal') {

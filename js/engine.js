@@ -79,6 +79,19 @@ function scheduleVocal(env, track, seg, t) {
 function scheduleStep(env, seg, step, t) {
   const { ctx, song, sd } = env;
   const swing = step % 2 === 1 ? ((song.swing || 0) / 100) * sd * 0.5 : 0;
+  // 사이드체인은 킥 소리가 안 들려도(음소거·솔로) 킥 박자를 따라 움직인다
+  const kickHit = song.tracks.some(tr => tr.type === 'drum'
+    && (seg.sec.data[tr.id] || []).some(n => n.s === step && (n.r === 'kick' || n.r === 'impact')));
+  if (kickHit) {
+    for (const tr of song.tracks) {
+      if (!(tr.pump > 0) || tr.type !== 'inst' || !(seg.sec.data[tr.id] || []).length) continue;
+      const g = env.getOut(tr).duck;
+      if (!g) continue;
+      const tt = t + swing;
+      g.gain.setTargetAtTime(1 - Math.min(0.85, tr.pump), tt, 0.004);
+      g.gain.setTargetAtTime(1, tt + 0.03, Math.max(0.03, sd * 1.1));
+    }
+  }
   for (const track of song.tracks) {
     if (track.type === 'vocal') {
       if (step === 0) scheduleVocal(env, track, seg, t);
