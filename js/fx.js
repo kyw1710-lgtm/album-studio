@@ -115,27 +115,67 @@ export function updateChannel(ch, song, track, now) {
   ch.del.gain.setTargetAtTime(track.delay || 0, now, 0.02);
 }
 
+function compressor(ctx, thr, ratio, knee, attack, release) {
+  const c = ctx.createDynamicsCompressor();
+  c.threshold.value = thr;
+  c.ratio.value = ratio;
+  c.knee.value = knee;
+  c.attack.value = attack;
+  c.release.value = release;
+  return c;
+}
+
+const curves = new Map();
+function satCurve(drive) {
+  let c = curves.get(drive);
+  if (!c) {
+    c = new Float32Array(2048);
+    for (let i = 0; i < c.length; i++) {
+      const x = (i / (c.length - 1)) * 2 - 1;
+      c[i] = Math.tanh(x * drive) / Math.tanh(drive);
+    }
+    curves.set(drive, c);
+  }
+  return c;
+}
+function shaper(ctx, drive) {
+  const s = ctx.createWaveShaper();
+  s.curve = satCurve(drive);
+  s.oversample = '2x';
+  return s;
+}
+
+// 마스터: EQ → 글루 컴프 → (저음 배음 보강 병렬) → 리미터 → 부드러운 포화
+// 저음 배음 보강: 폰 스피커는 100Hz 아래가 거의 안 나와서, 베이스의 배음을 만들어 "들리는 저음"을 더한다
 export function buildMaster(ctx, m = {}, withMeter = false) {
   const low = biquad(ctx, 'lowshelf', 110, 0.7, m.bass || 0);
   const high = biquad(ctx, 'highshelf', 9000, 0.7, m.treble || 0);
-  const comp = ctx.createDynamicsCompressor();
-  comp.threshold.value = -10;
-  comp.knee.value = 8;
-  comp.ratio.value = 2.5;
-  comp.attack.value = 0.01;
-  comp.release.value = 0.2;
-  const out = gainNode(ctx, 0.9);
-  low.connect(high).connect(comp).connect(out).connect(ctx.destination);
+  const pre = gainNode(ctx, 1.5);
+  const glue = compressor(ctx, -18, 2.5, 8, 0.015, 0.2);
+  const sum = ctx.createGain();
+  low.connect(high).connect(pre).connect(glue).connect(sum);
+
+  const exIn = biquad(ctx, 'lowpass', 150, 0.7);
+  const exAmt = gainNode(ctx, enhanceGain(m));
+  pre.connect(exIn).connect(shaper(ctx, 5)).connect(biquad(ctx, 'highpass', 180, 0.7))
+    .connect(biquad(ctx, 'lowpass', 1800, 0.7)).connect(exAmt).connect(sum);
+
+  const limiter = compressor(ctx, -3, 20, 0, 0.001, 0.08);
+  const out = gainNode(ctx, 0.93);
+  sum.connect(limiter).connect(shaper(ctx, 1.3)).connect(out).connect(ctx.destination);
   let meter = null;
   if (withMeter) {
     meter = ctx.createAnalyser();
     meter.fftSize = 1024;
     out.connect(meter);
   }
-  return { input: low, low, high, out, meter };
+  return { input: low, low, high, exAmt, out, meter };
 }
+
+const enhanceGain = m => (m.enhance === false ? 0 : 0.32);
 
 export function updateMaster(master, m, now) {
   master.low.gain.setTargetAtTime(m.bass || 0, now, 0.03);
   master.high.gain.setTargetAtTime(m.treble || 0, now, 0.03);
+  master.exAmt.gain.setTargetAtTime(enhanceGain(m), now, 0.03);
 }

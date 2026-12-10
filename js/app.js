@@ -12,6 +12,7 @@ import { Recorder } from './recorder.js';
 import { Mixer } from './mixer.js';
 import { AlbumView, renderMastered, wavMeta, safeName } from './album.js';
 import { openGuideSheet } from './guide.js';
+import { ARRANGE_STYLES, arrangeSong, melodyCandidates, pickMelody } from './arranger.js';
 import { songToMidi } from './midi.js';
 import { makeZip, readZip } from './zip.js';
 import { db, requestPersist, cleanupAudio } from './db.js';
@@ -44,6 +45,7 @@ const app = {
   undo: () => doUndo(),
   redo: () => doRedo(),
   openLyrics: () => openLyricsSheet(),
+  openArrange: id => openArrangeSheet(id),
   openGuide: () => openGuideSheet(store),
   downloadBlob: (b, n) => downloadBlob(b, n),
 };
@@ -414,6 +416,52 @@ function duplicateTrack(id) {
     for (const s of x.sections) if (s.data[id]) s.data[copy.id] = s.data[id].map(n => ({ ...n }));
   });
   toast('트랙을 복제했어요');
+}
+
+// ───────── 자동 편곡 ─────────
+const arrangeOpts = { style: 'pop', win: 16, scope: 'section', parts: { chords: true, pad: true, bass: true, drums: true } };
+
+function openArrangeSheet(prefId) {
+  openSheet('자동 편곡', (body, api) => {
+    const s = song();
+    const sec = section();
+    const cands = melodyCandidates(s);
+    if (!cands.length) {
+      body.append(
+        h('p', { class: 'sub' }, '멜로디를 넣으면 거기에 어울리는 화음·베이스·드럼을 자동으로 채워 줘요.'),
+        h('p', { class: 'sub' }, '먼저 "트랙 추가"에서 피아노·리드 같은 악기를 넣고, 피아노롤에 멜로디를 찍어 주세요.'),
+        h('button', { class: 'btn primary block', onclick: async () => { await api.close(); openAddTrackSheet(); } }, icon('plus'), ' 멜로디 트랙 추가'));
+      return;
+    }
+    let melId = (prefId && cands.some(t => t.id === prefId)) ? prefId : (pickMelody(s, sec) || pickMelody(s) || cands[0]).id;
+    const o = arrangeOpts;
+    const seg = (items, get, set) => h('div', { class: 'seg wide' }, items.map(([v, l]) =>
+      h('button', { class: get() === v ? 'on' : '', onclick: () => { set(v); api.refresh(); } }, l)));
+    body.append(
+      h('p', { class: 'sub' }, '멜로디에 어울리는 코드를 찾아서 화음·패드·베이스·드럼을 스타일에 맞게 채워요. 구간 이름(인트로·벌스·코러스…)에 따라 세기도 달라져요. 마음에 안 들면 ↶ 로 되돌리면 돼요.'),
+      field('멜로디 트랙', h('select', { class: 'inp', onchange: e => { melId = e.target.value; } },
+        cands.map(t => h('option', { value: t.id, selected: t.id === melId }, `${t.name} (음 ${s.sections.reduce((a, x) => a + (x.data[t.id] || []).length, 0)}개)`)))),
+      field('편곡 스타일', h('div', { class: 'grid2' }, Object.entries(ARRANGE_STYLES).map(([k, st]) => h('button', {
+        class: 'tile' + (o.style === k ? ' on' : ''), onclick: () => { o.style = k; api.refresh(); },
+      }, h('b', {}, st.name), h('small', {}, st.desc))))),
+      field('코드 바꾸는 빈도', seg([[16, '1마디마다'], [8, '반 마디마다']], () => o.win, v => { o.win = v; })),
+      field('범위', seg([['section', `'${sec.name}' 구간만`], ['all', '모든 구간']], () => o.scope, v => { o.scope = v; })),
+      field('채울 파트', h('div', { class: 'chips wrap' }, [['chords', '화음'], ['pad', '패드'], ['bass', '베이스'], ['drums', '드럼']].map(([k, l]) =>
+        h('button', { class: 'toggle' + (o.parts[k] ? ' on' : ''), onclick: () => { o.parts[k] = !o.parts[k]; api.refresh(); } }, (o.parts[k] ? '✓ ' : '') + l)))),
+      h('button', {
+        class: 'btn primary block', style: 'margin-top:12px',
+        onclick: async () => {
+          let summary;
+          try {
+            store.update(x => { summary = arrangeSong(x, { ...o, melodyId: melId, sectionId: sec.id, parts: { ...o.parts } }); });
+          } catch (e) { toast(e.message); return; }
+          await api.close();
+          engine.syncMix(song());
+          toast(`편곡 완료 · ${summary[0]}`);
+        },
+      }, '✨ 자동 편곡하기'),
+      h('p', { class: 'sub' }, '직접 만든 드럼이 있으면 그대로 두고 빈 구간만 채워요. 자동으로 만든 트랙은 이름에 "(자동)"이 붙고, 다시 편곡하면 그 트랙만 새로 바뀌어요.'));
+  });
 }
 
 // ───────── 구간 ─────────
@@ -832,6 +880,7 @@ function init() {
   $('#info-chip').addEventListener('click', openSongSettings);
   $('#btn-play').addEventListener('click', togglePlay);
   $('#arr-strip').addEventListener('click', openArrangementSheet);
+  $('#btn-arrange').addEventListener('click', () => openArrangeSheet());
   document.querySelectorAll('#play-mode button').forEach(b => b.addEventListener('click', () => {
     ui.playMode = b.dataset.mode;
     renderMain();

@@ -3,7 +3,7 @@ import { h, icon, toast } from './dom.js';
 import { VOCAL_PRESETS } from './fx.js';
 import { INSTRUMENTS } from './instruments.js';
 
-const TARGETS = [[-14, '-14 표준', '스트리밍 사이트 기준'], [-11, '-11 크게', '댄스·힙합처럼 크게'], [-16, '-16 여유', '어쿠스틱·발라드'], [null, '맞추지 않음', '']];
+const TARGETS = [[-14, '-14 표준', '스트리밍 사이트 기준'], [-11, '-11 크게', '댄스·힙합처럼 크게'], [-9, '-9 아주 크게', '요즘 K-팝 음원 수준'], [-16, '-16 여유', '어쿠스틱·발라드'], [null, '맞추지 않음', '']];
 
 export class Mixer {
   constructor(app) {
@@ -62,6 +62,12 @@ export class Mixer {
       h('div', { class: 'meter big' }, this.meterFill),
       this.slider('저음', m.bass, -6, 6, 0.5, v => setM('bass', v), v => `${v > 0 ? '+' : ''}${v}dB`),
       this.slider('고음', m.treble, -6, 6, 0.5, v => setM('treble', v), v => `${v > 0 ? '+' : ''}${v}dB`),
+      h('div', { class: 'opt-row' },
+        h('span', {}, '폰 스피커 저음 보강', h('small', {}, ' 작은 스피커에서도 베이스가 들리게')),
+        h('button', {
+          class: 'toggle' + (m.enhance !== false ? ' on' : ''),
+          onclick: () => { setM('enhance', m.enhance === false, true); this.render(); },
+        }, m.enhance !== false ? '켜짐' : '꺼짐')),
       h('div', { class: 'label', style: 'margin-top:10px' }, h('span', {}, '내보낼 때 음량 맞추기 (마스터링)')),
       h('div', { class: 'grid2' }, TARGETS.map(([v, name, desc]) => h('button', {
         class: 'tile' + (m.target === v ? ' on' : ''),

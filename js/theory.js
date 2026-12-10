@@ -178,6 +178,108 @@ export function guessChords(sec, tracks, skipTrackId) {
   return out;
 }
 
+// ── 멜로디에 어울리는 코드 찾기 ──
+// 구간을 일정 길이(win 칸)로 나누고, 각 칸마다 멜로디 음과 잘 맞는 코드에 점수를 준 뒤
+// 코드끼리 자연스럽게 이어지는 경로(비터비)를 고른다.
+function chordCandidates(key, scale) {
+  const minorish = diatonicSteps(scale)[2] === 3;
+  const out = [];
+  for (let deg = 1; deg <= 7; deg++) {
+    const c = chordForDegree(key, scale, deg);
+    const dim = c.ints[2] === 6;
+    out.push({ deg, ...c, prior: dim ? -0.7 : ({ 1: 0.15, 4: 0.1, 5: 0.1, 6: 0.1, 2: 0.04, 3: 0, 7: 0.02 }[deg]) });
+  }
+  // 마이너에서는 5도 메이저 코드(E in A minor)도 후보: 끝맺음이 강해진다
+  if (minorish) out.push({ deg: 5, rootPc: mod12(key + 7), ints: [0, 4, 7], prior: -0.05, dominant: true });
+  return out;
+}
+
+function transition(a, b, key) {
+  const iv = mod12(b.rootPc - a.rootPc);
+  let s = { 0: -0.12, 5: 0.35, 7: 0.2, 2: 0.1, 10: 0.12, 9: 0.08, 3: 0.08 }[iv] ?? -0.05;
+  if (b.deg === 1 && a.deg === 5) s += 0.3;
+  if (a.deg === 4 && b.deg === 5) s += 0.2;
+  if (a.dominant && b.rootPc !== key) s -= 0.4; // 5도 메이저 다음엔 1도로 가야 자연스럽다
+  return s;
+}
+
+export function harmonizeMelody(notes, bars, key, scale, win = 16) {
+  const total = bars * 16;
+  const cands = chordCandidates(key, scale);
+  const nWin = Math.ceil(total / win);
+  // 칸별 멜로디 음 무게
+  const weights = Array.from({ length: nWin }, () => new Map());
+  for (const n of notes) {
+    if (n.p == null) continue;
+    for (let w = 0; w < nWin; w++) {
+      const a = w * win, b = Math.min(total, a + win);
+      const ov = Math.min(b, n.s + (n.l || 1)) - Math.max(a, n.s);
+      if (ov <= 0) continue;
+      let wt = ov;
+      if (n.s % 4 === 0) wt *= 1.5;
+      if (n.s === a) wt *= 1.6;
+      const pc = mod12(n.p);
+      weights[w].set(pc, (weights[w].get(pc) || 0) + wt);
+    }
+  }
+  const fit = (c, w) => {
+    const m = weights[w];
+    let sum = 0, tot = 0;
+    for (const [pc, wt] of m) {
+      tot += wt;
+      const iv = mod12(pc - c.rootPc);
+      if (c.ints.some(i => mod12(i) === iv)) sum += wt * (iv === 0 ? 1.25 : 1);
+      else sum -= wt * (inScale(pc + 60, key, scale) ? 0.45 : 0.9);
+    }
+    return tot ? (sum / tot) * 2 : 0;
+  };
+  // 비터비
+  let score = cands.map(c => fit(c, 0) + c.prior + ({ 1: 0.45, 6: 0.2, 4: 0.1 }[c.deg] || 0) - (c.dominant ? 0.3 : 0));
+  const back = [];
+  for (let w = 1; w < nWin; w++) {
+    const last = w === nWin - 1;
+    const ns = [];
+    const bp = [];
+    cands.forEach((c, j) => {
+      let best = -Infinity, arg = 0;
+      cands.forEach((p, i) => { const v = score[i] + transition(p, c, key); if (v > best) { best = v; arg = i; } });
+      let end = 0;
+      if (last) end = c.deg === 1 && !c.dominant ? 0.25 : (c.deg === 5 ? 0.2 : 0);
+      ns[j] = best + fit(c, w) + c.prior + end;
+      bp[j] = arg;
+    });
+    back.push(bp);
+    score = ns;
+  }
+  let j = score.indexOf(Math.max(...score));
+  const path = [j];
+  for (let w = back.length - 1; w >= 0; w--) { j = back[w][j]; path.unshift(j); }
+  const out = [];
+  path.forEach((ci, w) => {
+    const c = cands[ci];
+    const s = w * win;
+    const l = Math.min(win, total - s);
+    const prev = out[out.length - 1];
+    if (prev && prev.rootPc === c.rootPc && prev.ints.join() === c.ints.join()) prev.l += l;
+    else out.push({ s, l, deg: c.deg, rootPc: c.rootPc, ints: [...c.ints] });
+  });
+  return out;
+}
+
+// 다른 길이의 구간에 코드 진행을 반복해서 맞춘다
+export function fitChords(chords, srcBars, bars) {
+  const out = [];
+  const srcTotal = srcBars * 16;
+  for (let off = 0; off < bars * 16; off += srcTotal) {
+    for (const c of chords) {
+      const s = off + c.s;
+      if (s >= bars * 16) break;
+      out.push({ ...c, ints: [...c.ints], s, l: Math.min(c.l, bars * 16 - s) });
+    }
+  }
+  return out;
+}
+
 // 곡 뼈대 템플릿
 export const STRUCTURE = {
   sections: [['인트로', 2], ['벌스', 4], ['코러스', 4], ['브릿지', 4], ['아웃트로', 2]],

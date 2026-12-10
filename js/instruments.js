@@ -38,6 +38,12 @@ function filter(ctx, type, freq, q = 0.7) {
   return f;
 }
 
+function panner(ctx, v) {
+  const p = ctx.createStereoPanner();
+  p.pan.value = v;
+  return p;
+}
+
 function gain(ctx, v) {
   const g = ctx.createGain();
   g.gain.value = v;
@@ -102,17 +108,19 @@ function chokeOpenHat(out, t) {
 
 const DRUMS = {
   kick(ctx, out, t, v) {
-    const g = perc(ctx, t, v, 0.45, 0.003);
-    const o = osc(ctx, 'sine', 160, t, t + 0.55);
-    o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
-    o.connect(g).connect(out);
-    const cg = perc(ctx, t, v * 0.25, 0.012, 0.001);
-    noise(ctx, t, 0.03).connect(filter(ctx, 'highpass', 2500)).connect(cg).connect(out);
+    const g = perc(ctx, t, v * 1.15, 0.45, 0.003);
+    const o = osc(ctx, 'sine', 170, t, t + 0.55);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.11);
+    const sh = ctx.createWaveShaper();
+    sh.curve = driveCurve();
+    o.connect(gain(ctx, 1.4)).connect(sh).connect(g).connect(out);
+    const cg = perc(ctx, t, v * 0.35, 0.012, 0.001);
+    noise(ctx, t, 0.03).connect(filter(ctx, 'bandpass', 3500, 0.8)).connect(cg).connect(out);
   },
   snare(ctx, out, t, v) {
-    const ng = perc(ctx, t, v * 0.55, 0.18);
-    noise(ctx, t, 0.25).connect(filter(ctx, 'highpass', 1200)).connect(ng).connect(out);
-    const tg = perc(ctx, t, v * 0.45, 0.09);
+    const ng = perc(ctx, t, v * 0.65, 0.2);
+    noise(ctx, t, 0.25).connect(filter(ctx, 'highpass', 1100)).connect(ng).connect(out);
+    const tg = perc(ctx, t, v * 0.6, 0.1);
     const o = osc(ctx, 'triangle', 200, t, t + 0.15);
     o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
     o.connect(tg).connect(out);
@@ -260,12 +268,15 @@ export const INSTRUMENTS = {
   bass: {
     name: '베이스', desc: '두툼한 저음', center: 40,
     play(ctx, out, t, f, dur, v) {
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.42, a: 0.005, d: 0.2, s: 0.65, r: 0.08 });
-      const lp = filter(ctx, 'lowpass', 1500, 5);
-      lp.frequency.setValueAtTime(1500, t);
-      lp.frequency.exponentialRampToValueAtTime(260, t + 0.25);
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.5, a: 0.005, d: 0.2, s: 0.7, r: 0.08 });
+      const lp = filter(ctx, 'lowpass', 1600, 5);
+      lp.frequency.setValueAtTime(1600, t);
+      lp.frequency.exponentialRampToValueAtTime(380, t + 0.25);
       osc(ctx, 'sawtooth', f, t, stopAt).connect(lp).connect(g);
-      osc(ctx, 'sine', f, t, stopAt).connect(gain(ctx, 0.7)).connect(g);
+      // 사인파를 살짝 일그러뜨려 배음을 만든다 → 작은 스피커에서도 들림
+      const sh = ctx.createWaveShaper();
+      sh.curve = driveCurve();
+      osc(ctx, 'sine', f, t, stopAt).connect(gain(ctx, 0.9)).connect(sh).connect(gain(ctx, 0.75)).connect(g);
       g.connect(out);
     },
   },
@@ -283,11 +294,13 @@ export const INSTRUMENTS = {
   piano: {
     name: '피아노', desc: '코드와 멜로디 모두', center: 60,
     play(ctx, out, t, f, dur, v) {
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.32, a: 0.003, d: 1.3, s: 0.06, r: 0.25 });
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.36, a: 0.003, d: 1.3, s: 0.08, r: 0.25 });
       const lp = filter(ctx, 'lowpass', Math.min(f * 8, 9000), 0.5);
       lp.frequency.setValueAtTime(Math.min(f * 8, 9000), t);
       lp.frequency.exponentialRampToValueAtTime(Math.min(f * 3, 5000), t + 0.6);
-      osc(ctx, 'triangle', f, t, stopAt).connect(lp);
+      // 살짝 어긋난 두 줄을 좌우로 → 풍성한 합창 느낌
+      osc(ctx, 'triangle', f, t, stopAt, -5).connect(panner(ctx, -0.35)).connect(lp);
+      osc(ctx, 'triangle', f, t, stopAt, 5).connect(panner(ctx, 0.35)).connect(gain(ctx, 0.8)).connect(lp);
       osc(ctx, 'sine', f * 2, t, stopAt).connect(gain(ctx, 0.25)).connect(lp);
       osc(ctx, 'sawtooth', f, t, stopAt, 4).connect(gain(ctx, 0.08)).connect(lp);
       lp.connect(g).connect(out);
@@ -320,8 +333,11 @@ export const INSTRUMENTS = {
     name: '패드', desc: '배경을 채우는 넓은 화음', center: 60,
     play(ctx, out, t, f, dur, v) {
       const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.15, a: 0.35, d: 0.5, s: 0.85, r: 0.9 });
-      const lp = filter(ctx, 'lowpass', 1600, 0.8);
-      for (const det of [-14, 0, 14]) osc(ctx, 'sawtooth', f, t, stopAt, det).connect(lp);
+      const lp = filter(ctx, 'lowpass', 1800, 0.8);
+      // 좌우로 퍼진 3개 목소리 → 넓은 소리
+      for (const [det, pan] of [[-14, -0.7], [0, 0], [14, 0.7]]) {
+        osc(ctx, 'sawtooth', f, t, stopAt, det).connect(panner(ctx, pan)).connect(lp);
+      }
       osc(ctx, 'triangle', f * 2, t, stopAt).connect(gain(ctx, 0.3)).connect(lp);
       lp.connect(g).connect(out);
     },
@@ -377,10 +393,10 @@ Object.assign(INSTRUMENTS, {
       depth.gain.setValueAtTime(0, t);
       depth.gain.linearRampToValueAtTime(9, t + 0.4);
       lfo.connect(depth);
-      for (const det of [-7, 0, 7]) {
+      for (const [det, pan] of [[-7, -0.6], [0, 0], [7, 0.6]]) {
         const o = osc(ctx, 'sawtooth', f, t, stopAt, det);
         depth.connect(o.detune);
-        o.connect(lp);
+        o.connect(panner(ctx, pan)).connect(lp);
       }
       lp.connect(g).connect(out);
     },

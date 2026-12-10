@@ -268,6 +268,9 @@ input[type=range] { width: 100%; accent-color: var(--c, var(--accent)); height: 
 .check-line { font-size: 13.5px; padding: 5px 0; color: #f5c26b; line-height: 1.45; }
 .check-line.ok { color: var(--ok); }
 
+.track-label { align-items: center; }
+.arrange-btn { background: linear-gradient(135deg, #8b5cf6, #22d3ee); color: #fff; font-weight: 800; font-size: 13px; padding: 8px 12px; border-radius: 10px; }
+
 /* 피아노롤 추가 */
 .roll-head span.chord { color: var(--accent-2); font-weight: 800; white-space: nowrap; overflow: visible; z-index: 1; }
 .note.editable { pointer-events: auto; cursor: grab; touch-action: none; box-shadow: inset 0 -2px 0 #0004, inset -8px 0 0 -4px #fff6; }

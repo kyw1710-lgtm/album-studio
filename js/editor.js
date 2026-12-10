@@ -463,6 +463,12 @@ export class Editor {
               },
             }, guessed.length ? `다른 트랙 화음을 따라 만들기 (${guessed.map(c => chordName(c.rootPc, c.ints)).slice(0, 4).join(' ')}…)` : '다른 트랙 화음을 따라 만들기')));
       } else {
+        if (!tr.role && (sec.data[tr.id] || []).length) {
+          body.append(h('button', {
+            class: 'tile block accent',
+            onclick: async () => { await api.close(); this.app.openArrange(tr.id); },
+          }, h('b', {}, '✨ 이 멜로디로 자동 편곡'), h('small', {}, '어울리는 코드를 찾아 화음·패드·베이스·드럼을 한 번에 채워요')));
+        }
         body.append(field('연주 방식', styleSeg()));
       }
       body.append(h('div', { class: 'label', style: 'margin-top:14px' }, h('span', {}, isBass ? '또는 코드 진행으로 만들기' : '코드 진행 넣기')));
