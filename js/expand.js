@@ -126,7 +126,7 @@ function endFill(notes, bars, kind, soft) {
 
 // 빌드업(프리코러스) 드럼: 장르마다 다르게 차오른다
 function buildUp(bars, o) {
-  const G = GENRES[o.genre];
+  const G = (o.G || GENRES[o.genre]);
   const style = G?.build || 'roll';
   const last = (bars - 1) * BAR;
   const out = [];
@@ -172,7 +172,7 @@ function buildUp(bars, o) {
 // 드럼 변형 (d: 루프에서 이어 붙인 드럼 또는 장르의 코러스 패턴)
 const DRUM = {
   intro(d, bars, o) {
-    const G = GENRES[o.genre];
+    const G = (o.G || GENRES[o.genre]);
     const half = Math.floor(bars / 2);
     const src = G ? drumPattern(G.drums.light, bars) : d.filter(n => n.r === 'chh' || n.r === 'rim' || (n.r === 'kick' && n.s % BAR === 0));
     let out = inBars(src, half, bars);
@@ -180,7 +180,7 @@ const DRUM = {
     return out;
   },
   verse(d, bars, o) {
-    const G = GENRES[o.genre];
+    const G = (o.G || GENRES[o.genre]);
     let out = G ? drumPattern(G.drums.verse, bars)
       : scaleV(d.filter(n => !['crash', 'ohh', 'riser', 'impact'].includes(n.r)).filter(n => n.r !== 'chh' || n.s % 2 === 0), 0.85);
     const soft = G?.build === 'soft';
@@ -189,7 +189,7 @@ const DRUM = {
   },
   pre(d, bars, o) { return buildUp(bars, o); },
   chorus(d, bars, o, big) {
-    const G = GENRES[o.genre];
+    const G = (o.G || GENRES[o.genre]);
     let out = d.filter(n => n.r !== 'riser' && n.r !== 'impact' && !(n.r === 'crash' && n.s % (4 * BAR) === 0));
     out = scaleV(out, big ? 1.05 : 1);
     for (let b = 0; b < bars; b += big ? 2 : 4) out.push({ s: b * BAR, r: 'crash', v: b ? 0.65 : 0.85 });
@@ -212,13 +212,13 @@ const DRUM = {
     }
     if (!o.transitions) return out;
     out.push({ s: (bars - 1) * BAR, r: 'riser', v: 0.9, l: BAR });
-    return endFill(out, bars, 'bridge', GENRES[o.genre]?.build === 'soft');
+    return endFill(out, bars, 'bridge', (o.G || GENRES[o.genre])?.build === 'soft');
   },
   post(d, bars, o) {
     // 포스트코러스: 코러스의 비트 그대로(드롭), 크래시 대신 임팩트 없이 깔끔하게
     let out = d.filter(n => !['riser', 'impact', 'crash'].includes(n.r));
     out.push({ s: 0, r: 'crash', v: 0.55 });
-    return o.transitions ? endFill(out, bars, 'verse', GENRES[o.genre]?.build === 'soft') : out;
+    return o.transitions ? endFill(out, bars, 'verse', (o.G || GENRES[o.genre])?.build === 'soft') : out;
   },
   break(d, bars, o) {
     // 댄스 브레이크: 킥을 더 쪼개고 마지막 마디는 클랩이 몰아친 뒤 한 박 정지
@@ -249,8 +249,8 @@ export function vary(kind, role, notes, bars, o) {
     if (kind === 'post' || kind === 'break') return DRUM[kind](notes, bars, o);
     return (DRUM[kind] || DRUM.plain)(notes, bars, o);
   }
-  const softGenre = GENRES[o.genre]?.build === 'soft';
-  const hook = GENRES[o.genre]?.introHook;
+  const softGenre = (o.G || GENRES[o.genre])?.build === 'soft';
+  const hook = (o.G || GENRES[o.genre])?.introHook;
   switch (kind) {
     case 'intro':
       // K팝: 인트로에서 보컬 찹 훅을 살짝 먼저 들려준다 (뒤 절반, 점점 커지게)

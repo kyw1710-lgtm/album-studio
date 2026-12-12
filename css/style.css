@@ -367,3 +367,6 @@ input[type=range] { width: 100%; accent-color: var(--c, var(--accent)); height: 
   .pads.keys .pad { height: 48px; }
   .tabs button { flex-direction: row; justify-content: center; gap: 6px; padding: 4px 0; }
 }
+
+/* 글자처럼 보이는 작은 버튼 */
+.linkish { background: none; border: 0; padding: 0; color: var(--accent, #a78bfa); text-decoration: underline; font: inherit; cursor: pointer; }

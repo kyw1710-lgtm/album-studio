@@ -457,6 +457,38 @@ function openArrangeSheet(prefId) {
     let melId = valid(prefId) ? prefId
       : (pickMelody(s, sec) || pickMelody(s))?.id || (sung[0] ? `vocal:${sung[0].id}` : cands[0].id);
     const o = arrangeOpts;
+    // 이미 이 장르로 편곡한 곡이면 다시 누를 때 다음 변형을 만든다
+    const arranged = s.arrangeStyle === o.style && s.tracks.some(t => ['chords', 'pad', 'arp', 'bass', 'drums'].includes(t.role));
+    const nextVariant = arranged ? (s.arrangeVariant || 0) + 1 : 0;
+    const runArrange = async (e, variant) => {
+      let summary;
+      const btn = e.currentTarget;
+      const label = btn.textContent;
+      try {
+        let sungMap = null;
+        if (melId.startsWith('vocal:')) {
+          btn.disabled = true;
+          btn.textContent = '노래 음정 읽는 중...';
+          sungMap = await sungMelody(melId.slice(6));
+        }
+        store.update(x => {
+          const id = sungMap ? applySungMelody(x, sungMap) : melId;
+          applyGenreFeel(x, o.style, { tempo: o.setBpm, master: o.master });
+          summary = arrangeSong(x, { ...o, variant, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
+          x.arrangeStyle = o.style;
+          x.arrangeVariant = variant;
+        });
+      } catch (err) {
+        toast(err.message);
+        btn.disabled = false;
+        btn.textContent = label;
+        return;
+      }
+      await api.close();
+      engine.syncMix(song());
+      const v = variant ? `변형 ${variant} (${summary.variantDesc.slice(0, 3).join(', ')})` : '기본형';
+      toast(`편곡 완료 · ${v} · ${summary[0]}${melId.startsWith('vocal:') ? ' · 노래에서 읽은 음은 "멜로디 (노래에서)" 트랙에 있어요' : ''}`);
+    };
     const seg = (items, get, set) => h('div', { class: 'seg wide' }, items.map(([v, l]) =>
       h('button', { class: get() === v ? 'on' : '', onclick: () => { set(v); api.refresh(); } }, l)));
     body.append(
@@ -476,34 +508,11 @@ function openArrangeSheet(prefId) {
       field('범위', seg([['section', `'${sec.name}' 구간만`], ['all', '모든 구간']], () => o.scope, v => { o.scope = v; })),
       field('채울 파트', h('div', { class: 'chips wrap' }, [['chords', '화음'], ['pad', '패드'], ['arp', '아르페지오'], ['bass', '베이스'], ['drums', '드럼']].map(([k, l]) =>
         h('button', { class: 'toggle' + (o.parts[k] ? ' on' : ''), onclick: () => { o.parts[k] = !o.parts[k]; api.refresh(); } }, (o.parts[k] ? '✓ ' : '') + l)))),
-      h('button', {
-        class: 'btn primary block', style: 'margin-top:12px',
-        onclick: async e => {
-          let summary;
-          const btn = e.currentTarget;
-          try {
-            let sungMap = null;
-            if (melId.startsWith('vocal:')) {
-              btn.disabled = true;
-              btn.textContent = '노래 음정 읽는 중...';
-              sungMap = await sungMelody(melId.slice(6));
-            }
-            store.update(x => {
-              const id = sungMap ? applySungMelody(x, sungMap) : melId;
-              applyGenreFeel(x, o.style, { tempo: o.setBpm, master: o.master });
-              summary = arrangeSong(x, { ...o, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
-            });
-          } catch (err) {
-            toast(err.message);
-            btn.disabled = false;
-            btn.textContent = '✨ 자동 편곡하기';
-            return;
-          }
-          await api.close();
-          engine.syncMix(song());
-          toast(`편곡 완료 · ${summary[0]}${melId.startsWith('vocal:') ? ' · 노래에서 읽은 음은 "멜로디 (노래에서)" 트랙에 있어요' : ''}`);
-        },
-      }, '✨ 자동 편곡하기'),
+      h('button', { class: 'btn primary block', style: 'margin-top:12px', onclick: e => runArrange(e, nextVariant) },
+        arranged ? `🎲 다르게 다시 편곡 (변형 ${nextVariant})` : '✨ 자동 편곡하기'),
+      arranged ? h('p', { class: 'sub', style: 'text-align:center;margin:6px 0' },
+        `누를 때마다 같은 ${ARRANGE_STYLES[o.style].name} 안에서 악기·리듬·드럼 그루브·코드가 다르게 나와요. 마음에 들던 변형은 ↶ 로 돌아가면 돼요. `,
+        h('button', { class: 'linkish', onclick: e => runArrange(e, 0) }, '기본형으로 편곡')) : '',
       h('button', { class: 'toggle' + (o.replaceDrums ? ' on' : ''), style: 'margin-top:10px', onclick: () => { o.replaceDrums = !o.replaceDrums; api.refresh(); } },
         (o.replaceDrums ? '✓ ' : '') + '내 드럼도 장르 비트로 바꾸기'),
       ARRANGE_STYLES[o.style].master ? h('button', { class: 'toggle' + (o.master ? ' on' : ''), style: 'margin-top:10px;margin-left:6px', onclick: () => { o.master = !o.master; api.refresh(); } },

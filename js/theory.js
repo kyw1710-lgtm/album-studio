@@ -254,7 +254,8 @@ function transition(a, b, key) {
   return s;
 }
 
-export function harmonizeMelody(notes, bars, key, scale, win = 16) {
+// rand(선택): 같은 멜로디에도 조금 다른 코드 진행을 고르게 하는 흔들기 (다시 편곡할 때 변형용)
+export function harmonizeMelody(notes, bars, key, scale, win = 16, rand = null) {
   const total = bars * 16;
   const cands = chordCandidates(key, scale);
   const nWin = Math.ceil(total / win);
@@ -273,8 +274,10 @@ export function harmonizeMelody(notes, bars, key, scale, win = 16) {
       weights[w].set(pc, (weights[w].get(pc) || 0) + wt);
     }
   }
+  const jit = rand ? Array.from({ length: nWin }, () => cands.map(() => (rand() - 0.5) * 0.7)) : null;
   const fit = (c, w) => {
     const m = weights[w];
+    const j0 = jit ? jit[w][cands.indexOf(c)] : 0;
     let sum = 0, tot = 0;
     for (const [pc, wt] of m) {
       tot += wt;
@@ -282,7 +285,7 @@ export function harmonizeMelody(notes, bars, key, scale, win = 16) {
       if (c.ints.some(i => mod12(i) === iv)) sum += wt * (iv === 0 ? 1.25 : 1);
       else sum -= wt * (inScale(pc + 60, key, scale) ? 0.45 : 0.9);
     }
-    return tot ? (sum / tot) * 2 : 0;
+    return (tot ? (sum / tot) * 2 : 0) + j0;
   };
   // 비터비
   let score = cands.map(c => fit(c, 0) + c.prior + ({ 1: 0.45, 6: 0.2, 4: 0.1 }[c.deg] || 0) - (c.dominant ? 0.3 : 0));

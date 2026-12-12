@@ -4,6 +4,7 @@ import { INSTRUMENTS, BASS_INSTRUMENTS } from './instruments.js';
 import { makeTrack } from './store.js';
 import { GENRES, drumPattern } from './genres.js';
 import { vary, sectionKind } from './expand.js';
+import { genreVariant } from './variation.js';
 
 // 장르 목록 (편곡 화면에서 고르는 스타일)
 export const ARRANGE_STYLES = GENRES;
@@ -85,7 +86,9 @@ export function applySungMelody(song, notesBySec) {
 // opts: { melodyId, style, win, scope: 'section'|'all', sectionId, parts: {chords,pad,arp,bass,drums} }
 // song을 직접 바꾼다 (store.update 안에서 부를 것). 결과 요약을 돌려준다.
 export function arrangeSong(song, opts) {
-  const st = GENRES[opts.style] || GENRES.pop;
+  // 변형 번호(opts.variant)가 있으면 같은 장르 안에서 악기·리듬·그루브·보이싱을 바꾼 버전을 쓴다
+  const V0 = genreVariant(GENRES[opts.style] ? opts.style : 'pop', opts.variant || 0);
+  const st = V0.G;
   const mel = song.tracks.find(t => t.id === opts.melodyId) || null;
   const targets = opts.scope === 'all' ? song.sections : song.sections.filter(s => s.id === opts.sectionId);
   const parts = { arp: true, ...opts.parts };
@@ -94,7 +97,7 @@ export function arrangeSong(song, opts) {
   const found = new Map();
   for (const sec of targets) {
     const notes = mel ? sec.data[mel.id] || [] : [];
-    if (notes.length) found.set(sec.id, harmonizeMelody(notes, sec.bars, song.key, song.scale, opts.win));
+    if (notes.length) found.set(sec.id, harmonizeMelody(notes, sec.bars, song.key, song.scale, opts.win, V0.rand));
     else if (sec.chords?.length && !mel) found.set(sec.id, sec.chords);
   }
   if (!found.size) throw new Error('이 구간에는 멜로디가 없어요. 먼저 멜로디 트랙에 음을 넣어 주세요');
@@ -116,7 +119,7 @@ export function arrangeSong(song, opts) {
   // 2) 멜로디보다 아래에서 화음이 울리도록 높이를 정한다
   const allMel = mel ? song.sections.flatMap(s => s.data[mel.id] || []) : [];
   const avg = allMel.length ? allMel.reduce((a, n) => a + n.p, 0) / allMel.length : 66;
-  const chordCenter = Math.round(Math.max(50, Math.min(62, avg - 9)));
+  const chordCenter = Math.round(Math.max(48, Math.min(65, avg - 9 + V0.centerShift)));
 
   const tChord = parts.chords ? roleTrack(song, 'chords', 'inst', st.chord.inst, opts.style) : null;
   // 이 장르에 없는 파트(예: 힙합의 패드)는 비워 둔다
@@ -148,7 +151,7 @@ export function arrangeSong(song, opts) {
   const bassCenter = INSTRUMENTS[st.bass.inst]?.center ?? 40;
   const summary = [];
   // 구간 역할별 변형은 "전체 곡으로 확장"과 같은 규칙을 쓴다 → 인트로·벌스·프리코러스·코러스가 자연스럽게 이어짐
-  const vo = { transitions: true, finalLift: true, genre: GENRES[opts.style] ? opts.style : 'pop', key: song.key, scale: song.scale };
+  const vo = { transitions: true, finalLift: true, genre: GENRES[opts.style] ? opts.style : 'pop', G: st, key: song.key, scale: song.scale };
   for (const { sec, chords } of plan) {
     const kind = sectionKind(sec.name);
     const V = (role, notes) => vary(kind, role, notes, sec.bars, vo);
@@ -165,5 +168,6 @@ export function arrangeSong(song, opts) {
     }
     summary.push(`${sec.name}: ${chords.map(c => chordName(c.rootPc, c.ints)).join(' ')}`);
   }
+  summary.variantDesc = V0.desc;
   return summary;
 }
