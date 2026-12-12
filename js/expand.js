@@ -1,9 +1,9 @@
 // 한 구간(루프) → 전체 곡으로 확장, 그리고 구간 역할별 변형 규칙 (자동 편곡도 이 규칙을 같이 쓴다)
 // 같은 루프를 그대로 복사하면 3분 내내 똑같이 들리므로, 구간 역할마다 악기를 빼고 더하고
 // 세기·리듬·음역을 바꾸고, 구간 사이·4마디 프레이즈 끝에 자연스러운 연결(필인·연결음·라이저·임팩트)을 넣는다.
-import { STRUCTURE, inScale } from './theory.js';
+import { inScale } from './theory.js';
 import { BASS_INSTRUMENTS } from './instruments.js';
-import { GENRES, drumPattern } from './genres.js';
+import { GENRES, drumPattern, structureFor } from './genres.js';
 
 const BAR = 16;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -13,6 +13,8 @@ export function sectionKind(name) {
   const n = (name || '').toLowerCase();
   if (/인트로|intro/.test(n)) return 'intro';
   if (/아웃트로|outro|엔딩|ending/.test(n)) return 'outro';
+  if (/포스트|post/.test(n)) return 'post';
+  if (/댄스|브레이크|break/.test(n)) return 'break';
   if (/프리|pre/.test(n)) return 'pre';
   if (/브릿지|bridge|브리지/.test(n)) return 'bridge';
   if (/(마지막|last|final).*(코러스|후렴|chorus|hook|훅|드롭|drop)/.test(n)) return 'final';
@@ -212,6 +214,22 @@ const DRUM = {
     out.push({ s: (bars - 1) * BAR, r: 'riser', v: 0.9, l: BAR });
     return endFill(out, bars, 'bridge', GENRES[o.genre]?.build === 'soft');
   },
+  post(d, bars, o) {
+    // 포스트코러스: 코러스의 비트 그대로(드롭), 크래시 대신 임팩트 없이 깔끔하게
+    let out = d.filter(n => !['riser', 'impact', 'crash'].includes(n.r));
+    out.push({ s: 0, r: 'crash', v: 0.55 });
+    return o.transitions ? endFill(out, bars, 'verse', GENRES[o.genre]?.build === 'soft') : out;
+  },
+  break(d, bars, o) {
+    // 댄스 브레이크: 킥을 더 쪼개고 마지막 마디는 클랩이 몰아친 뒤 한 박 정지
+    const out = d.filter(n => !['riser', 'impact', 'crash', 'ohh'].includes(n.r));
+    for (let b = 0; b < bars - 1; b++) for (const s of [6, 14]) out.push({ s: b * BAR + s, r: 'kick', v: 0.7 });
+    const last = (bars - 1) * BAR;
+    const res = out.filter(n => n.s < last || n.r === 'kick' && n.s < last + 12);
+    for (let s = 0; s < 12; s += 2) res.push({ s: last + s, r: 'clap', v: 0.5 + s * 0.04 });
+    if (o.transitions) res.push({ s: last, r: 'riser', v: 0.9, l: BAR });
+    return res;
+  },
   outro(d, bars) {
     const half = Math.max(1, Math.floor(bars / 2));
     const out = inBars(d, 0, half).filter(n => ['kick', 'chh', 'rim', 'snare', 'clap'].includes(n.r));
@@ -228,11 +246,15 @@ export function vary(kind, role, notes, bars, o) {
   if (!notes.length) return []; // 비어 있는 트랙에 필인 등을 새로 만들지 않는다
   if (role === 'drums') {
     if (kind === 'chorus' || kind === 'final') return DRUM.chorus(notes, bars, o, kind === 'final' && o.finalLift);
+    if (kind === 'post' || kind === 'break') return DRUM[kind](notes, bars, o);
     return (DRUM[kind] || DRUM.plain)(notes, bars, o);
   }
   const softGenre = GENRES[o.genre]?.build === 'soft';
+  const hook = GENRES[o.genre]?.introHook;
   switch (kind) {
     case 'intro':
+      // K팝: 인트로에서 보컬 찹 훅을 살짝 먼저 들려준다 (뒤 절반, 점점 커지게)
+      if (role === 'arp' && hook) return rampV(inBars(notes, Math.floor(bars / 2), bars), total, 0.3, 0.8);
       if (role === 'melody' || role === 'arp') return [];
       if (role === 'bass') return inBars(notes, Math.floor(bars / 2), bars);
       return rampV(notes, total, 0.45, 0.85);
@@ -263,6 +285,17 @@ export function vary(kind, role, notes, bars, o) {
       if (role === 'harmony' || role === 'pad' || role === 'arp') return scaleV(base, 1.08);
       return base;
     }
+    case 'post':
+      // 포스트코러스: 노래 멜로디는 쉬고 보컬 찹·신스가 훅을 받는다
+      if (role === 'melody') return [];
+      if (role === 'arp') return scaleV(notes, 1.15);
+      if (role === 'harmony') return scaleV(notes, 0.8);
+      return notes;
+    case 'break':
+      // 댄스 브레이크: 리듬 중심. 화음은 마디 첫 박만 짧게 찌르고, 끝 박은 비운다
+      if (role === 'melody' || role === 'pad') return [];
+      if (role === 'harmony') return breakLastBeat(holdBars(notes).map(n => ({ ...n, l: 2 })), bars);
+      return o.transitions ? breakLastBeat(notes, bars) : notes;
     case 'bridge':
       // 분위기 전환: 멜로디는 비우고, 화음은 길게 깔고, 베이스는 마디마다 한 번
       if (role === 'melody') return [];
@@ -284,6 +317,7 @@ export function vary(kind, role, notes, bars, o) {
 
 // opts: { vary, transitions, finalLift }. song을 직접 바꾼다 (store.update 안에서). 만든 구간 id들을 돌려준다.
 export function expandLoop(song, srcId, opts, makeId) {
+  const STRUCTURE = structureFor(opts.genre);
   const src = song.sections.find(s => s.id === srcId);
   const roles = classifyTracks(song, src);
   const o = { ...opts, key: song.key, scale: song.scale };
@@ -302,4 +336,24 @@ export function expandLoop(song, srcId, opts, makeId) {
   }
   song.arrangement = STRUCTURE.order.map(n => made[n]);
   return { made, roles };
+}
+
+// 키 체인지: 마지막 코러스부터 끝까지 악기 음과 코드를 반음 단위로 올린다 (K팝의 클라이맥스 장치)
+// 이 구간들은 곡에서 한 번만 나오므로(마지막 코러스·아웃트로) 다른 부분은 영향받지 않는다
+export function keyChange(song, semis) {
+  const ids = [];
+  let from = song.arrangement.findIndex(id => sectionKind(song.sections.find(s => s.id === id)?.name) === 'final');
+  if (from < 0 || !semis) return ids;
+  for (const id of song.arrangement.slice(from)) {
+    if (ids.includes(id) || song.arrangement.slice(0, from).includes(id)) continue;
+    const sec = song.sections.find(s => s.id === id);
+    for (const t of song.tracks) {
+      if (t.type !== 'inst' || !sec.data[t.id]) continue;
+      sec.data[t.id] = sec.data[t.id].map(n => ({ ...n, p: Math.min(108, n.p + semis) }));
+    }
+    if (sec.chords) sec.chords = sec.chords.map(c => ({ ...c, rootPc: (c.rootPc + semis) % 12 }));
+    sec.keyShift = semis;
+    ids.push(id);
+  }
+  return ids;
 }

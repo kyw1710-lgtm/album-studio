@@ -3,7 +3,8 @@ import { store, uid, makeTrack } from './store.js';
 import { Engine, stepDur, segmentsWithBars, songBars, activeTake } from './engine.js';
 import { INSTRUMENTS, INSTRUMENT_ORDER, DRUM_ROWS, DRUM_KITS } from './instruments.js';
 import { NOTE_NAMES, DOREMI, SCALES, STRUCTURE } from './theory.js';
-import { expandLoop, classifyTracks } from './expand.js';
+import { expandLoop, classifyTracks, keyChange } from './expand.js';
+import { structureFor, structureBars } from './genres.js';
 import { encodeWav, decodeWav } from './wav.js';
 import { h, icon, openSheet, field, toast } from './dom.js';
 import { Editor } from './editor.js';
@@ -273,7 +274,7 @@ function renderTracks() {
     h('button', { class: 'add-track', onclick: openAddTrackSheet }, icon('plus'), ' 트랙 추가'),
     s.tracks.length <= 3
       ? h('p', { class: 'hint' }, '트랙을 누르면 편집 화면이 열려요. 드럼 → 베이스 → 화음(피아노·패드) → 멜로디 → 보컬 순서로 하나씩 쌓으면 쉬워요.')
-      : null);
+      : '');
   requestAnimationFrame(() => cards.forEach(c => c._draw()));
 }
 
@@ -421,7 +422,7 @@ function duplicateTrack(id) {
 }
 
 // ───────── 자동 편곡 ─────────
-const arrangeOpts = { style: 'pop', win: 16, scope: 'section', setBpm: false, replaceDrums: false, parts: { chords: true, pad: true, arp: true, bass: true, drums: true } };
+const arrangeOpts = { style: 'pop', win: 16, scope: 'section', setBpm: false, replaceDrums: false, master: true, parts: { chords: true, pad: true, arp: true, bass: true, drums: true } };
 const hasVocalTakes = s => s.tracks.some(t => t.type === 'vocal' && (t.takes || []).length);
 
 // 보컬 녹음에서 음정을 읽어 구간별 음표로
@@ -487,7 +488,7 @@ function openArrangeSheet(prefId) {
             }
             store.update(x => {
               const id = sungMap ? applySungMelody(x, sungMap) : melId;
-              if (o.setBpm && !hasVocalTakes(x)) x.bpm = ARRANGE_STYLES[o.style].bpm;
+              applyGenreFeel(x, o.style, { tempo: o.setBpm, master: o.master });
               summary = arrangeSong(x, { ...o, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
             });
           } catch (err) {
@@ -503,6 +504,8 @@ function openArrangeSheet(prefId) {
       }, '✨ 자동 편곡하기'),
       h('button', { class: 'toggle' + (o.replaceDrums ? ' on' : ''), style: 'margin-top:10px', onclick: () => { o.replaceDrums = !o.replaceDrums; api.refresh(); } },
         (o.replaceDrums ? '✓ ' : '') + '내 드럼도 장르 비트로 바꾸기'),
+      ARRANGE_STYLES[o.style].master ? h('button', { class: 'toggle' + (o.master ? ' on' : ''), style: 'margin-top:10px;margin-left:6px', onclick: () => { o.master = !o.master; api.refresh(); } },
+        (o.master ? '✓ ' : '') + '장르 마스터링') : '',
       h('p', { class: 'sub' }, '이 옵션을 끄면 직접 만든 드럼은 그대로 두고 빈 구간만 채워요. 자동으로 만든 트랙은 이름에 "(자동)"이 붙고, 다시 편곡하면 그 트랙만 새로 바뀌어요.'));
   });
 }
@@ -562,7 +565,14 @@ function openAddSectionSheet() {
   });
 }
 
-const expandOpts = { vary: true, transitions: true, finalLift: true, genre: '', setBpm: false, replaceDrums: true };
+const expandOpts = { vary: true, transitions: true, finalLift: true, genre: '', setBpm: false, replaceDrums: true, master: true, keyUp: 0 };
+// 장르의 빠르기·스윙과 마스터 음색을 곡에 적용
+function applyGenreFeel(x, g, { tempo, master }) {
+  const G = ARRANGE_STYLES[g];
+  if (!G) return;
+  if (tempo && !hasVocalTakes(x)) { x.bpm = G.bpm; x.swing = G.swing || 0; }
+  if (master && G.master) x.master = { ...x.master, bass: 0, treble: 0, ...G.master };
+}
 function openExpandSheet(srcId) {
   openSheet('전체 곡으로 확장', (body, api) => {
     const s = song();
@@ -577,7 +587,11 @@ function openExpandSheet(srcId) {
     const canGenre = !!guide || !!src.chords?.length;
     if (!canGenre) o.genre = '';
     const bpm = o.genre && o.setBpm && !hasVocalTakes(s) ? ARRANGE_STYLES[o.genre].bpm : s.bpm;
-    const sec = 60 / bpm * 4 * 64;
+    const ST = structureFor(o.genre || null);
+    const totalBars = structureBars(ST);
+    const sec = 60 / bpm * 4 * totalBars;
+    const kpopForm = ST !== structureFor(null);
+    if (!kpopForm || hasVocalTakes(s)) o.keyUp = 0;
     const toggle = (k, label, desc) => h('button', {
       class: 'tile block' + (o[k] ? ' on' : ''), onclick: () => { o[k] = !o[k]; api.refresh(); },
     }, h('b', {}, (o[k] ? '✓ ' : '　') + label), h('small', {}, desc));
@@ -585,9 +599,9 @@ function openExpandSheet(srcId) {
       class: 'tile' + (o.genre === k ? ' on' : ''), disabled: k && !canGenre, onclick: () => { o.genre = k; api.refresh(); },
     }, h('b', {}, name), h('small', {}, desc));
     body.append(...[
-      h('p', { class: 'sub' }, `'${src.name}' 구간을 바탕으로 실제 음원 구성(64마디, 약 ${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초)을 만들어요.`),
+      h('p', { class: 'sub' }, `'${src.name}' 구간을 바탕으로 실제 음원 구성(${totalBars}마디, 약 ${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초)을 만들어요.`),
       h('div', { class: 'card', style: 'font-size:13px;line-height:1.7' },
-        '인트로(4) → 벌스(8) → 프리코러스(4) → 코러스(8) → 벌스 → 프리코러스 → 코러스 → 브릿지(8) → 마지막 코러스(8) → 아웃트로(4)'),
+        ST.order.map((n, i) => (ST.order.indexOf(n) === i ? `${n}(${ST.sections.find(x => x[0] === n)[1]})` : n)).join(' → ')),
       used.length ? h('p', { class: 'sub' }, '트랙 역할(자동으로 알아냄): ' + used.map(t => `${t.name}=${ROLE_KO[roles.get(t.id)]}`).join(' · ')) : null,
       field('장르', h('div', { class: 'grid2' },
         genreTile('', '내 악기 그대로', '루프에 있는 악기만으로 확장'),
@@ -595,9 +609,13 @@ function openExpandSheet(srcId) {
         canGenre ? (o.genre ? h('p', { class: 'sub' }, '확장한 뒤 그 장르의 화음·패드·아르페지오·베이스·드럼을 구간마다 알맞게 채워요. 직접 친 베이스는 그대로 둬요.') : null)
           : h('p', { class: 'sub' }, '장르 편곡은 멜로디나 화음이 있는 루프에서 할 수 있어요.')),
       o.genre && !hasVocalTakes(s) ? h('button', { class: 'toggle' + (o.setBpm ? ' on' : ''), onclick: () => { o.setBpm = !o.setBpm; api.refresh(); } },
-        (o.setBpm ? '✓ ' : '') + `장르 추천 빠르기로 (${s.bpm} → ${ARRANGE_STYLES[o.genre].bpm} BPM)`) : null,
+        (o.setBpm ? '✓ ' : '') + `장르 추천 빠르기로 (${s.bpm} → ${ARRANGE_STYLES[o.genre].bpm} BPM${ARRANGE_STYLES[o.genre].swing ? ', 스윙' : ''})`) : null,
       o.genre ? h('button', { class: 'toggle' + (o.replaceDrums ? ' on' : ''), onclick: () => { o.replaceDrums = !o.replaceDrums; api.refresh(); } },
         (o.replaceDrums ? '✓ ' : '') + '드럼도 장르 비트로 바꾸기') : null,
+      o.genre && ARRANGE_STYLES[o.genre].master ? h('button', { class: 'toggle' + (o.master ? ' on' : ''), onclick: () => { o.master = !o.master; api.refresh(); } },
+        (o.master ? '✓ ' : '') + `장르 마스터링 (밝기·저음, 내보내기 ${ARRANGE_STYLES[o.genre].master.target} LUFS)`) : null,
+      kpopForm && !hasVocalTakes(s) ? field('마지막 코러스 키 올리기', h('div', { class: 'seg wide' }, [[0, '안 함'], [1, '반음 ↑'], [2, '온음 ↑']].map(([v, l]) =>
+        h('button', { class: o.keyUp === v ? 'on' : '', onclick: () => { o.keyUp = v; api.refresh(); } }, l)))) : null,
       toggle('vary', '구간마다 변화 주기', '인트로는 가볍게, 벌스는 덜어내고 멜로디를 낮게, 프리코러스는 차오르게, 브릿지는 화음을 길게 깔고, 아웃트로는 서서히'),
       toggle('transitions', '자연스러운 연결', '4마디마다 작은 필인과 베이스 연결음, 구간 끝 필인, 라이저·임팩트, 터지기 직전 한 박 정지'),
       toggle('finalLift', '마지막 코러스 강조', '멜로디를 한 옥타브 위로 겹치고, 크래시·오픈햇을 더해 가장 크게'),
@@ -607,7 +625,7 @@ function openExpandSheet(srcId) {
           let made;
           try {
             store.update(x => {
-              if (o.genre && o.setBpm && !hasVocalTakes(x)) x.bpm = ARRANGE_STYLES[o.genre].bpm;
+              if (o.genre) applyGenreFeel(x, o.genre, { tempo: o.setBpm, master: o.master });
               made = expandLoop(x, src.id, { ...o, genre: o.genre || null }, uid).made;
               if (o.genre) {
                 arrangeSong(x, {
@@ -615,6 +633,7 @@ function openExpandSheet(srcId) {
                   parts: { chords: true, pad: true, arp: true, bass: true, drums: true },
                 });
               }
+              if (o.keyUp) keyChange(x, o.keyUp);
             });
           } catch (err) { store.undo(); toast(err.message); return; } // 반쯤 바뀐 상태를 남기지 않는다
           await api.close();

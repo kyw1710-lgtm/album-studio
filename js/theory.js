@@ -53,6 +53,7 @@ export const CHORD_STYLES = [
   { id: 'arp16', name: '빠른 아르페지오' },
   { id: 'synco', name: 'K팝 당김음' },
   { id: 'offbeat', name: 'EDM 엇박' },
+  { id: 'chop', name: '보컬 찹 리듬' },
 ];
 export const BASS_STYLES = [
   { id: 'hold', name: '길게' },
@@ -85,8 +86,10 @@ export function chordName(rootPc, ints) {
   const third = ints[1];
   const fifth = ints[2];
   let q = third === 3 ? (fifth === 6 ? 'dim' : 'm') : (fifth === 8 ? 'aug' : '');
+  if (ints[3] === 14) return NOTE_NAMES[rootPc] + (q === 'm' ? 'm(add9)' : 'add9');
   if (ints[3] != null) {
     const sev = ints[3];
+    if (ints[4] === 14) return NOTE_NAMES[rootPc] + (q === 'm' ? 'm9' : sev === 11 ? 'maj9' : '9');
     if (q === 'dim') q = sev === 10 ? 'm7b5' : 'dim7';
     else if (q === 'm') q = sev === 10 ? 'm7' : 'm(maj7)';
     else q = sev === 11 ? 'maj7' : '7';
@@ -115,6 +118,24 @@ export function layoutProgression(prog, bars, key, scale) {
   return out;
 }
 
+// 화음에 색 입히기: 'add9'(9도를 더함, 맑고 세련됨) 또는 '7'(7도를 더함, R&B 느낌)
+// 스케일 안의 음만 더해서 멜로디와 부딪히지 않게 한다. 딸림화음(V)은 7도만, 감화음은 그대로.
+export function colorChords(chords, key, scale, color) {
+  if (!color) return chords;
+  const st = diatonicSteps(scale);
+  const inSc = pc => st.includes(mod12(pc - key));
+  return chords.map(c => {
+    if (!c.ints || c.ints.length > 3 || c.ints[2] !== 7) return c; // 이미 7화음이거나 감·증화음
+    const add = [];
+    const sev = c.ints[1] === 4 && c.deg !== 5 ? 11 : 10; // 장3화음은 maj7, 단3화음·V는 b7
+    const nine = 14;
+    if (color === '7' || c.deg === 5) { if (inSc(c.rootPc + sev)) add.push(sev); }
+    else if (inSc(c.rootPc + 2)) add.push(nine);
+    if (color === '7' && c.ints[1] === 3 && inSc(c.rootPc + 2)) add.push(nine); // m9
+    return add.length ? { ...c, ints: [...c.ints, ...add] } : c;
+  });
+}
+
 export function chordNotes(chords, style, center) {
   const notes = [];
   for (const c of chords) {
@@ -131,6 +152,14 @@ export function chordNotes(chords, style, center) {
       const step = style === 'arp' ? 2 : 1;
       const seq = [...pitches, r + 12, ...pitches.slice(1).reverse()];
       for (let s = c.s, k = 0; s < c.s + c.l; s += step, k++) notes.push({ s, p: seq[k % seq.length], l: step });
+    } else if (style === 'chop') {
+      // 보컬 찹 훅: 짧게 끊긴 당김음 리듬으로 화음의 윗음들을 오르내린다
+      const top = [...pitches].sort((a, b) => b - a);
+      const seq = [top[0], top[1] ?? top[0], r + 12, top[0], top[1] ?? top[0], top[0]];
+      const hits = [[0, 1], [3, 1], [6, 2], [8, 1], [11, 1], [14, 2]];
+      for (let b = c.s; b < c.s + c.l; b += 16) {
+        hits.forEach(([o, l], i) => { if (b + o < c.s + c.l) notes.push({ s: b + o, p: seq[i], l, v: i % 3 === 0 ? 0.9 : 0.7 }); });
+      }
     } else if (style === 'synco' || style === 'offbeat') {
       // synco: K팝식 당김음 (1박, 2박 반, 4박) / offbeat: EDM 엇박 (8분음표 뒤)
       const hits = style === 'synco' ? [[0, 3], [6, 2], [10, 2], [12, 3]] : [[2, 2], [6, 2], [10, 2], [14, 2]];

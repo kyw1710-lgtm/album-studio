@@ -1,5 +1,5 @@
 // 자동 편곡: 멜로디를 읽어서 코드를 찾고, 화음·패드·베이스·드럼 트랙을 스타일에 맞게 채운다
-import { harmonizeMelody, fitChords, chordNotes, bassNotes, chordName } from './theory.js';
+import { harmonizeMelody, fitChords, chordNotes, bassNotes, chordName, colorChords } from './theory.js';
 import { INSTRUMENTS, BASS_INSTRUMENTS } from './instruments.js';
 import { makeTrack } from './store.js';
 import { GENRES, drumPattern } from './genres.js';
@@ -57,6 +57,12 @@ function roleTrack(song, role, type, inst, style) {
   }
   if (type === 'inst') t.instrument = inst;
   if (role === 'chords') t.delay = style === 'edm' ? 0.16 : 0;
+  if (role === 'arp') {
+    // 보컬 찹은 가운데 가까이·딜레이 조금, 일반 아르페지오는 옆으로
+    const chop = inst === 'vox';
+    t.name = chop ? '보컬 찹 (자동)' : '아르페지오 (자동)';
+    Object.assign(t, chop ? { volume: 0.5, pan: 0.1, delay: 0.18, reverb: 0.25 } : { pan: 0.3 });
+  }
   return t;
 }
 
@@ -146,8 +152,10 @@ export function arrangeSong(song, opts) {
   for (const { sec, chords } of plan) {
     const kind = sectionKind(sec.name);
     const V = (role, notes) => vary(kind, role, notes, sec.bars, vo);
-    sec.chords = chords.map(c => ({ s: c.s, l: c.l, rootPc: c.rootPc, ints: c.ints, deg: c.deg }));
-    if (tChord) sec.data[tChord.id] = V('harmony', chordNotes(chords, st.chord.style, chordCenter));
+    // 장르의 화음 색(add9·7화음)을 입힌다. 베이스는 근음만 쓰므로 그대로.
+    const colored = colorChords(chords.map(c => ({ ...c, ints: c.ints.slice(0, 3) })), song.key, song.scale, st.color);
+    sec.chords = colored.map(c => ({ s: c.s, l: c.l, rootPc: c.rootPc, ints: c.ints, deg: c.deg }));
+    if (tChord) sec.data[tChord.id] = V('harmony', chordNotes(colored, st.chord.style, chordCenter));
     if (tPad) sec.data[tPad.id] = parts.pad && st.pad ? V('pad', chordNotes(chords, 'hold', chordCenter + 5)) : [];
     if (tArp) sec.data[tArp.id] = parts.arp && st.arp && tChord ? V('arp', chordNotes(chords, st.arp.style, Math.min(76, chordCenter + 12))) : [];
     if (tBass) sec.data[tBass.id] = V('bass', bassNotes(chords, st.bass.style, bassCenter));

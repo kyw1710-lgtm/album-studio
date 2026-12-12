@@ -4,9 +4,28 @@
 const every = (step, v, from = 0) => Array.from({ length: Math.ceil((16 - from) / step) }, (_, i) => [from + i * step, v]);
 const alt16 = (a, b) => Array.from({ length: 16 }, (_, s) => [s, s % 2 ? b : a]);
 
+// 요즘 K팝 음원처럼: 저음은 단단하게, 고음은 밝게, 크게(-9 LUFS)
+const KPOP_MASTER = { bass: 1.5, treble: 3, target: -9 };
+
+// 곡 구성 템플릿. K팝은 코러스 뒤 보컬 찹 훅(포스트코러스)과 마지막 코러스 앞 댄스 브레이크가 특징
+export const STRUCTURES = {
+  default: {
+    sections: [['인트로', 4], ['벌스', 8], ['프리코러스', 4], ['코러스', 8], ['브릿지', 8], ['마지막 코러스', 8], ['아웃트로', 4]],
+    order: ['인트로', '벌스', '프리코러스', '코러스', '벌스', '프리코러스', '코러스', '브릿지', '마지막 코러스', '아웃트로'],
+  },
+  kpop: {
+    sections: [['인트로', 4], ['벌스', 8], ['프리코러스', 4], ['코러스', 8], ['포스트코러스', 4], ['브릿지', 8], ['댄스 브레이크', 4], ['마지막 코러스', 8], ['아웃트로', 4]],
+    order: ['인트로', '벌스', '프리코러스', '코러스', '포스트코러스', '벌스', '프리코러스', '코러스', '포스트코러스', '브릿지', '댄스 브레이크', '마지막 코러스', '아웃트로'],
+  },
+};
+export function structureFor(genre) {
+  return STRUCTURES[GENRES[genre]?.structure] || STRUCTURES.default;
+}
+export const structureBars = st => st.order.reduce((a, n) => a + st.sections.find(x => x[0] === n)[1], 0);
+
 export const GENRES = {
   pop: {
-    name: '팝', desc: '일렉 피아노 + 패드 + 그루브 베이스', bpm: 104,
+    name: '팝', desc: '일렉 피아노 + 패드 + 그루브 베이스', bpm: 104, color: 'add9', master: { treble: 1.5, target: -11 },
     chord: { inst: 'epiano', style: 'beat' }, pad: 'pad', arp: null,
     bass: { inst: 'bass', style: 'groove' }, kit: 'basic', build: 'roll', pump: 0.15,
     drums: {
@@ -16,19 +35,53 @@ export const GENRES = {
     },
   },
   kpop: {
-    name: 'K팝', desc: '신스 플럭 + 반짝이는 아르페지오 + 탄탄한 댄스 비트', bpm: 118,
-    chord: { inst: 'pluck', style: 'synco' }, pad: 'pad', arp: { inst: 'bell', style: 'arp' },
-    bass: { inst: 'synthbass', style: 'synco' }, kit: 'basic', build: 'roll', pump: 0.35,
+    name: 'K팝 댄스', desc: '슈퍼소우 + 보컬 찹 훅 + 네 박 킥 코러스, 포스트코러스·댄스 브레이크', bpm: 120,
+    chord: { inst: 'pluck', style: 'synco' }, pad: 'supersaw', arp: { inst: 'vox', style: 'chop' },
+    bass: { inst: 'synthbass', style: 'synco' }, kit: 'kpop', build: 'roll', pump: 0.4, color: 'add9',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
     drums: {
-      light: { kick: [[0, 0.8], [10, 0.6]], chh: every(2, 0.4) },
-      verse: { kick: [[0, 1], [6, 0.8], [10, 0.85]], clap: [[4, 0.7], [12, 0.7]], chh: every(2, 0.55), rim: [[14, 0.4]] },
-      chorus: { kick: [[0, 1], [4, 1], [8, 1], [12, 1], [14, 0.6]], snare: [[4, 0.9], [12, 0.9]], clap: [[4, 0.8], [12, 0.8]], chh: alt16(0.7, 0.4), ohh: [[6, 0.45], [14, 0.45]] },
+      light: { kick: [[0, 0.8], [10, 0.6]], rim: [[4, 0.5], [12, 0.5]], chh: every(2, 0.4) },
+      verse: { kick: [[0, 1], [6, 0.8], [10, 0.85]], rim: [[4, 0.7], [12, 0.7]], chh: every(2, 0.55) },
+      chorus: { kick: [[0, 1], [4, 1], [8, 1], [12, 1], [14, 0.55]], snare: [[4, 0.9], [12, 0.9]], chh: alt16(0.7, 0.35), ohh: [[6, 0.45], [14, 0.45]] },
+    },
+  },
+  kpop_bounce: {
+    name: 'K팝 바운스', desc: '통통 튀는 저지클럽풍 킥 + 핑거 스냅 + 보컬 찹', bpm: 140,
+    chord: { inst: 'epiano', style: 'hold' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    bass: { inst: 'sub808', style: 'hold' }, kit: 'kpop', build: 'roll', pump: 0.3, color: 'add9',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    drums: {
+      light: { kick: [[0, 0.8]], rim: [[4, 0.5], [12, 0.5]] },
+      verse: { kick: [[0, 1], [10, 0.85]], rim: [[4, 0.7], [12, 0.7]], chh: every(2, 0.45) },
+      chorus: { kick: [[0, 1], [3, 0.85], [6, 0.9], [10, 0.95], [12, 0.85]], clap: [[4, 0.9], [12, 0.9]], rim: [[8, 0.45], [14, 0.5]], chh: every(2, 0.5) },
+    },
+  },
+  kpop_garage: {
+    name: 'K팝 이지리스닝', desc: 'UK 개러지풍 2스텝 + 부드러운 7화음 + 스윙', bpm: 132, swing: 40,
+    chord: { inst: 'epiano', style: 'synco' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    bass: { inst: 'sub808', style: 'synco' }, kit: 'kpop', build: 'roll', pump: 0.25, color: '7',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    drums: {
+      light: { chh: every(4, 0.45, 2), rim: [[12, 0.45]] },
+      verse: { kick: [[0, 1], [10, 0.85]], rim: [[4, 0.65], [12, 0.65]], chh: every(4, 0.5, 2) },
+      chorus: { kick: [[0, 1], [7, 0.6], [10, 0.9]], snare: [[4, 0.85], [12, 0.85]], chh: [...every(4, 0.6, 2), [3, 0.25], [11, 0.25], [15, 0.3]], ohh: [[14, 0.35]] },
+    },
+  },
+  kpop_trap: {
+    name: 'K팝 걸크러시', desc: '하프타임 트랩 + 묵직한 808 + 어두운 스트링', bpm: 140,
+    chord: { inst: 'epiano', style: 'hold' }, pad: 'strings', arp: { inst: 'vox', style: 'chop' },
+    bass: { inst: 'sub808', style: 'trap808' }, kit: 'kpop', build: 'trap', pump: 0, color: '7',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    drums: {
+      light: { kick: [[0, 0.8]], chh: every(4, 0.4) },
+      verse: { kick: [[0, 1], [11, 0.8]], snare: [[8, 0.9]], chh: every(2, 0.5) },
+      chorus: { kick: [[0, 1], [3, 0.7], [10, 0.9], [11, 0.6]], snare: [[8, 1]], clap: [[8, 0.6]], chh: alt16(0.7, 0.4), ohh: [[14, 0.4]] },
     },
   },
   edm: {
     name: 'EDM', desc: '네 박 킥 + 엇박 베이스 + 강한 펌핑, 코러스는 드롭', bpm: 126,
     chord: { inst: 'pluck', style: 'offbeat' }, pad: 'pad', arp: { inst: 'pluck', style: 'arp16' },
-    bass: { inst: 'synthbass', style: 'offbeat' }, kit: 'basic', build: 'edm', pump: 0.6,
+    bass: { inst: 'synthbass', style: 'offbeat' }, kit: 'basic', build: 'edm', pump: 0.6, master: { bass: 1.5, treble: 2, target: -9 },
     drums: {
       light: { kick: every(4, 0.8), chh: every(4, 0.4, 2) },
       verse: { kick: every(4, 0.95), clap: [[4, 0.55], [12, 0.55]], chh: every(4, 0.55, 2) },
@@ -48,7 +101,7 @@ export const GENRES = {
   hiphop: {
     name: '힙합 / R&B', desc: '일렉 피아노 + 808 베이스 + 묵직한 비트', bpm: 88,
     chord: { inst: 'epiano', style: 'hold' }, pad: null, arp: null,
-    bass: { inst: 'sub808', style: 'trap808' }, kit: '808', build: 'trap', pump: 0,
+    bass: { inst: 'sub808', style: 'trap808' }, kit: '808', build: 'trap', pump: 0, color: '7', master: { bass: 2, treble: 1, target: -11 },
     drums: {
       light: { kick: [[0, 0.8]], chh: every(2, 0.4) },
       verse: { kick: [[0, 1], [7, 0.8], [10, 0.9]], snare: [[4, 0.9], [12, 0.9]], chh: every(2, 0.55) },

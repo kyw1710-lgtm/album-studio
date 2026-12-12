@@ -415,10 +415,66 @@ const DRUMS_ACOUSTIC = {
   },
 };
 
+// 요즘 K팝 드럼: 서브가 긴 단단한 킥, 클랩을 겹친 스네어, 좌우로 넓은 클랩, 림 자리에 핑거 스냅
+const DRUMS_KPOP = {
+  kick(ctx, out, t, v) {
+    const g = perc(ctx, t, v * 1.2, 0.55, 0.002);
+    const o = osc(ctx, 'sine', 160, t, t + 0.65);
+    o.frequency.exponentialRampToValueAtTime(52, t + 0.07);
+    o.frequency.exponentialRampToValueAtTime(44, t + 0.5);
+    const sh = ctx.createWaveShaper();
+    sh.curve = driveCurve();
+    o.connect(gain(ctx, 1.6)).connect(sh).connect(g).connect(out);
+    const cg = perc(ctx, t, v * 0.45, 0.008, 0.0005);
+    noise(ctx, t, 0.02).connect(filter(ctx, 'highpass', 3000)).connect(cg).connect(out);
+  },
+  snare(ctx, out, t, v) {
+    const ng = perc(ctx, t, v * 0.42, 0.17);
+    noise(ctx, t, 0.22).connect(filter(ctx, 'bandpass', 4200, 0.7)).connect(ng).connect(out);
+    const tg = perc(ctx, t, v * 0.5, 0.09);
+    const o = osc(ctx, 'triangle', 230, t, t + 0.14);
+    o.frequency.exponentialRampToValueAtTime(175, t + 0.07);
+    o.connect(tg).connect(out);
+    DRUMS_KPOP.clap(ctx, out, t, v * 0.45);
+    // 짧은 방 울림
+    const rg = perc(ctx, t + 0.01, v * 0.12, 0.35, 0.01);
+    noise(ctx, t, 0.45).connect(filter(ctx, 'lowpass', 5000)).connect(filter(ctx, 'highpass', 900)).connect(rg).connect(out);
+  },
+  clap(ctx, out, t, v) {
+    // 좌우 따로 조금씩 어긋난 박수 → 넓게 퍼짐
+    for (const [pan, off] of [[-0.45, 0], [0.45, 0.006]]) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      for (let k = 0; k < 3; k++) {
+        const tt = t + off + k * 0.01;
+        g.gain.setValueAtTime(v * 0.5, tt);
+        g.gain.exponentialRampToValueAtTime(v * 0.06, tt + 0.009);
+      }
+      g.gain.setValueAtTime(v * 0.45, t + off + 0.031);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.3);
+      noise(ctx, t, 0.35).connect(filter(ctx, 'bandpass', 1500, 0.8)).connect(g).connect(panner(ctx, pan)).connect(out);
+    }
+  },
+  chh(ctx, out, t, v) {
+    chokeOpenHat(out, t);
+    const g = perc(ctx, t, v * 0.3, 0.03, 0.0008);
+    noise(ctx, t, 0.05).connect(filter(ctx, 'highpass', 9000)).connect(g).connect(out);
+    metal(ctx, t, 0.05).connect(filter(ctx, 'highpass', 8500)).connect(gain(ctx, 0.5)).connect(g);
+  },
+  rim(ctx, out, t, v) {
+    // 핑거 스냅
+    const g = perc(ctx, t, v * 0.85, 0.07, 0.0008);
+    noise(ctx, t, 0.09).connect(filter(ctx, 'bandpass', 2300, 2.2)).connect(g).connect(out);
+    const cg = perc(ctx, t, v * 0.25, 0.01, 0.0005);
+    noise(ctx, t, 0.02).connect(filter(ctx, 'highpass', 6000)).connect(cg).connect(out);
+  },
+};
+
 export const DRUM_KITS = {
   basic: { name: '기본 일렉', desc: '깔끔한 전자 드럼', set: DRUMS },
   808: { name: '808', desc: '힙합·트랩의 묵직한 킥', set: { ...DRUMS, ...DRUMS_808 } },
   acoustic: { name: '어쿠스틱', desc: '밴드·발라드용 자연스러운 소리', set: { ...DRUMS, ...DRUMS_ACOUSTIC } },
+  kpop: { name: 'K팝', desc: '단단한 킥, 넓은 클랩, 핑거 스냅', set: { ...DRUMS, ...DRUMS_808, ...DRUMS_KPOP, crash: DRUMS.crash, ohh: DRUMS.ohh } },
 };
 
 export function playDrum(ctx, out, id, t, v = 0.9, kit = 'basic', dur = 2) {
@@ -604,5 +660,39 @@ Object.assign(INSTRUMENTS, {
   },
 });
 
-export const INSTRUMENT_ORDER = ['bass', 'sub808', 'synthbass', 'piano', 'epiano', 'guitar', 'organ', 'pad', 'strings', 'lead', 'pluck', 'bell'];
+// ───────────── 요즘 K팝 사운드 ─────────────
+// 모음(아·오·에) 소리의 공명 주파수 → 보컬 찹이 사람 목소리처럼 들리게
+const VOWELS = [[800, 1150, 2900], [450, 800, 2830], [400, 1700, 2600], [650, 1080, 2650]];
+Object.assign(INSTRUMENTS, {
+  supersaw: {
+    name: '슈퍼소우', desc: '넓고 화려한 K팝·EDM 신스', center: 60,
+    play(ctx, out, t, f, dur, v) {
+      // 톱니파 7개를 조금씩 어긋나게 좌우로 펼친다
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.085, a: 0.012, d: 0.3, s: 0.8, r: 0.25 });
+      const hp = filter(ctx, 'highpass', 160, 0.7);
+      const lp = filter(ctx, 'lowpass', 7500, 0.6);
+      [[-26, -0.9], [-17, -0.6], [-8, -0.3], [0, 0], [8, 0.3], [17, 0.6], [26, 0.9]].forEach(([det, pan], i) => {
+        osc(ctx, 'sawtooth', f, t + i * 0.0007, stopAt, det).connect(panner(ctx, pan)).connect(hp);
+      });
+      osc(ctx, 'sawtooth', f / 2, t, stopAt).connect(gain(ctx, 0.35)).connect(hp);
+      hp.connect(lp).connect(g).connect(out);
+    },
+  },
+  vox: {
+    name: '보컬 찹', desc: '잘라 붙인 목소리 같은 K팝 훅 소리', center: 72,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, Math.min(dur, 0.5), { peak: v * 0.3, a: 0.004, d: 0.14, s: 0.55, r: 0.05 });
+      const formants = VOWELS[Math.round(f * 7) % VOWELS.length];
+      const src = osc(ctx, 'sawtooth', f * 0.96, t, stopAt);
+      src.frequency.exponentialRampToValueAtTime(f, t + 0.035); // 사람이 음을 찍어 올리듯 살짝 아래에서 시작
+      const sum = gain(ctx, 1);
+      formants.forEach((ff, i) => src.connect(filter(ctx, 'bandpass', ff, 7 + i * 3)).connect(gain(ctx, [3.2, 2.2, 1.2][i])).connect(sum));
+      // 숨소리
+      noise(ctx, t, 0.06).connect(filter(ctx, 'bandpass', 3000, 1)).connect(perc(ctx, t, v * 0.05, 0.04, 0.002)).connect(out);
+      sum.connect(filter(ctx, 'highpass', 250, 0.7)).connect(g).connect(out);
+    },
+  },
+});
+
+export const INSTRUMENT_ORDER = ['bass', 'sub808', 'synthbass', 'piano', 'epiano', 'guitar', 'organ', 'pad', 'strings', 'supersaw', 'lead', 'pluck', 'vox', 'bell'];
 export const BASS_INSTRUMENTS = new Set(['bass', 'sub808', 'synthbass']);
