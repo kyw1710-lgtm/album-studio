@@ -5,6 +5,7 @@ import { INSTRUMENTS, INSTRUMENT_ORDER, DRUM_ROWS, DRUM_KITS } from './instrumen
 import { NOTE_NAMES, DOREMI, SCALES, STRUCTURE } from './theory.js';
 import { expandLoop, classifyTracks, keyChange } from './expand.js';
 import { structureFor, structureBars } from './genres.js';
+import { EXAMPLES, buildExample } from './examples.js';
 import { encodeWav, decodeWav } from './wav.js';
 import { h, icon, openSheet, field, toast } from './dom.js';
 import { Editor } from './editor.js';
@@ -273,7 +274,8 @@ function renderTracks() {
     ...cards,
     h('button', { class: 'add-track', onclick: openAddTrackSheet }, icon('plus'), ' 트랙 추가'),
     s.tracks.length <= 3
-      ? h('p', { class: 'hint' }, '트랙을 누르면 편집 화면이 열려요. 드럼 → 베이스 → 화음(피아노·패드) → 멜로디 → 보컬 순서로 하나씩 쌓으면 쉬워요.')
+      ? h('div', {}, h('p', { class: 'hint' }, '트랙을 누르면 편집 화면이 열려요. 드럼 → 베이스 → 화음(피아노·패드) → 멜로디 → 보컬 순서로 하나씩 쌓으면 쉬워요.'),
+        h('button', { class: 'btn block', onclick: openExamplesSheet }, '🎵 막막하면 K팝 예제로 시작해 보세요'))
       : '');
   requestAnimationFrame(() => cards.forEach(c => c._draw()));
 }
@@ -573,6 +575,43 @@ function applyGenreFeel(x, g, { tempo, master }) {
   if (tempo && !hasVocalTakes(x)) { x.bpm = G.bpm; x.swing = G.swing || 0; }
   if (master && G.master) x.master = { ...x.master, bass: 0, treble: 0, ...G.master };
 }
+// ───────── K팝 예제 ─────────
+function startExample(ex, full) {
+  stopPlayback();
+  const s = buildExample(ex);
+  store.addSong(s);
+  const parts = { chords: true, pad: true, arp: true, bass: true, drums: true };
+  let made = null;
+  store.update(x => {
+    applyGenreFeel(x, ex.genre, { tempo: false, master: true });
+    const hook = x.sections[0];
+    // 코드가 이미 정해져 있으므로 멜로디로 코드를 찾지 않고(melodyId 없음) 그 코드로 편곡한다
+    arrangeSong(x, { style: ex.genre, win: 16, scope: 'section', sectionId: hook.id, melodyId: null, replaceDrums: true, parts });
+    if (full) {
+      made = expandLoop(x, hook.id, { vary: true, transitions: true, finalLift: true, genre: ex.genre }, uid).made;
+      arrangeSong(x, { style: ex.genre, win: 16, scope: 'all', melodyId: null, replaceDrums: true, parts });
+    }
+  }, { history: false });
+  ui.sectionId = made ? made['코러스'] : song().sections[0].id;
+  engine.syncMix(song());
+  renderMain();
+  toast(full ? `'${ex.name}' 전체 곡을 만들었어요 ▶ 전체 곡 재생으로 들어 보세요` : `'${ex.name}' 훅을 만들었어요 ▶ 재생해 보고, 구간 + → 전체 곡으로 확장`);
+}
+
+function openExamplesSheet() {
+  openSheet('K팝 예제로 시작', (body, api) => {
+    body.append(
+      h('p', { class: 'sub' }, '이 앱에서 새로 만든 4마디 훅(멜로디 + 코드)이에요. 고르면 새 노래로 만들어지고 장르에 맞춰 편곡돼요. 멜로디·코드·가사는 마음껏 바꿔서 내 곡으로 만드세요.'),
+      ...EXAMPLES.map(ex => h('div', { class: 'card' },
+        h('h4', {}, `${ex.name} `, h('small', { class: 'sub' }, `${ARRANGE_STYLES[ex.genre].name} · ${ex.bpm} BPM`)),
+        h('p', { class: 'sub', style: 'margin:0 0 8px' }, ex.desc),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn', onclick: async () => { await api.close(); startExample(ex, false); } }, '훅 루프만'),
+          h('button', { class: 'btn primary', onclick: async () => { await api.close(); startExample(ex, true); } }, '✨ 전체 곡까지')))),
+      h('p', { class: 'sub' }, '예제는 시작점이에요. 그대로 출시하기보다 멜로디를 내 노래로 바꾸고 가사를 붙여야 진짜 내 곡이 돼요.'));
+  });
+}
+
 function openExpandSheet(srcId) {
   openSheet('전체 곡으로 확장', (body, api) => {
     const s = song();
@@ -906,6 +945,7 @@ function openSongsSheet() {
         class: 'btn primary block', style: 'margin-top:12px',
         onclick: async () => { await api.close(); stopPlayback(); ui.sectionId = null; store.addSong(); toast('새 노래를 만들었어요'); },
       }, icon('plus'), ' 새 노래 만들기'),
+      h('button', { class: 'btn block', style: 'margin-top:8px', onclick: async () => { await api.close(); openExamplesSheet(); } }, '🎵 K팝 예제로 시작'),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn', onclick: async () => { await api.close(); openLyricsSheet(); } }, icon('lyrics'), ' 가사'),
         h('button', { class: 'btn', onclick: async () => { await api.close(); openGuideSheet(store); } }, icon('book'), ' 출시 가이드')),
