@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 // 음반 탭: 음반 정보, 커버 만들기, 수록곡 순서·곡 정보, 마스터링된 음반 파일 묶음 만들기
 import { h, icon, openSheet, field, toast } from './dom.js';
 import { db } from './db.js';
@@ -8,7 +9,7 @@ import { runJob } from './vocals.js';
 import { createAlbum } from './store.js';
 import { NOTE_NAMES, SCALES } from './theory.js';
 
-export const GENRES = ['발라드', '댄스', '랩/힙합', 'R&B/소울', '인디음악', '록/메탈', '포크/블루스', '일렉트로니카', '성인가요/트로트', 'OST', '재즈', '팝', '어쿠스틱', '뉴에이지', '기타'];
+export const GENRES = ['발라드', '댄스', '랩/힙합', 'R&B/소울', '인디음악', '록/메탈', '포크/블루스', '일렉트로니카', '성인가요/트로트', 'OST', '재즈', '팝', '어쿠스틱', '뉴에이지', '기타 장르'];
 const PALETTES = [['#8b5cf6', '#22d3ee'], ['#f97316', '#f43f5e'], ['#0f172a', '#475569'], ['#facc15', '#f97316'], ['#10b981', '#0ea5e9'], ['#fdf2f8', '#f9a8d4'], ['#111111', '#3f3f46'], ['#1e3a8a', '#9333ea']];
 
 export const safeName = n => (n || '노래').replace(/[\\/:*?"<>|]/g, '_').trim() || '노래';
@@ -178,8 +179,8 @@ export class AlbumView {
       body.append(
         inp('곡 제목', 'name'),
         inp('피처링 (함께 부른 사람)', 'featuring', '없으면 비워두세요'),
-        h('div', { class: 'grid2' }, inp('작사', 'lyricist', '실명 또는 활동명'), inp('작곡', 'composer', '실명 또는 활동명')),
-        inp('편곡', 'arranger'),
+        h('div', { class: 'grid2' }, inp('작사가', 'lyricist', '실명 또는 활동명'), inp('작곡가', 'composer', '실명 또는 활동명')),
+        inp('편곡가', 'arranger'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.meta.explicit, onchange: e => setMeta('explicit', e.target.checked) }),
           h('span', {}, '19금 (욕설·성인 내용 있음)')),
         h('p', { class: 'sub' }, `${s.bpm} BPM · ${NOTE_NAMES[s.key]} ${SCALES[s.scale].name.split(' ')[0]} · ${fmtTime(songSeconds(s))}`),
@@ -284,10 +285,10 @@ export class AlbumView {
       const cover = await loadCover(a);
       if (cover) files.push({ name: 'cover.jpg', data: cover });
       const sheet = this.infoSheet(a, results);
-      files.push({ name: '곡정보.txt', data: sheet });
+      files.push({ name: tr('곡정보.txt'), data: sheet });
       for (const [i, r] of results.entries()) {
         const ly = lyricsText(r.song);
-        if (ly) files.push({ name: `가사/${String(i + 1).padStart(2, '0')}_${safeName(r.song.name)}.txt`, data: ly });
+        if (ly) files.push({ name: `${tr('가사')}/${String(i + 1).padStart(2, '0')}_${safeName(r.song.name)}.txt`, data: ly });
       }
       files.push({
         name: 'album.json',
@@ -297,7 +298,7 @@ export class AlbumView {
         }, null, 2),
       });
       const zip = await makeZip(files);
-      const zipName = `${safeName(a.artist || '아티스트')}_${safeName(a.title || '음반')}.zip`;
+      const zipName = `${safeName(a.artist || tr('아티스트'))}_${safeName(a.title || tr('음반'))}.zip`;
       this.exportOut.append(
         h('div', { class: 'btn-row' },
           h('button', { class: 'btn primary', onclick: () => this.app.downloadBlob(zip, zipName) }, icon('download'), ` ZIP 저장 (${(zip.size / 1048576).toFixed(0)}MB)`)),
@@ -305,6 +306,7 @@ export class AlbumView {
         ...results.map(r => h('button', { class: 'btn block sm', onclick: () => this.app.downloadBlob(r.wav, r.name) }, r.name)),
         h('p', { class: 'sub' }, '유통사 업로드 화면에서 곡마다 WAV 파일을 올리고, 곡정보.txt의 내용을 그대로 옮겨 적으면 돼요.'));
       toast('음반 파일이 준비됐어요');
+      this.app.afterBigTask?.();
     } catch (e) {
       console.error(e);
       this.exportOut.append(h('p', { class: 'warn' }, '만들기에 실패했어요: ' + e.message));
@@ -334,12 +336,12 @@ export class AlbumView {
       L.push(`   19금: ${m.explicit ? '예' : '아니오'}`);
       L.push(`   BPM ${s.bpm} · 키 ${NOTE_NAMES[s.key]} ${SCALES[s.scale].name.split(' ')[0]}`);
       L.push(`   음량 ${r.stats.after.toFixed(1)} LUFS · 트루 피크 ${r.stats.truePeakDb.toFixed(1)} dBTP · WAV 44.1kHz/16bit 스테레오`);
-      L.push(`   가사: ${lyricsText(s) ? `가사/${String(i + 1).padStart(2, '0')}_${safeName(s.name)}.txt` : '없음 (연주곡이면 "연주곡"으로 표시)'}`);
+      L.push(`   가사: ${lyricsText(s) ? `${tr('가사')}/${String(i + 1).padStart(2, '0')}_${safeName(s.name)}.txt` : '없음 (연주곡이면 "연주곡"으로 표시)'}`);
       L.push('');
     });
     L.push('* ISRC(곡 번호)와 UPC(앨범 번호)는 유통사에서 발급받아 적어주세요.');
     L.push('* 이 앱의 드럼·악기 소리는 앱이 직접 합성한 소리라서 샘플 저작권 문제가 없습니다.');
-    return L.join('\n');
+    return L.map(x => tr(x)).join('\n');
   }
 }
 

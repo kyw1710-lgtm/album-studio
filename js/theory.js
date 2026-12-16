@@ -1,3 +1,4 @@
+import { trStructure } from './i18n.js';
 // 음악 이론 도우미: 음 이름, 스케일, 화음, 코드 진행, 베이스 자동 생성
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export const DOREMI = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
@@ -335,7 +336,7 @@ export function fitChords(chords, srcBars, bars) {
 }
 
 // 곡 뼈대 템플릿
-export const STRUCTURE = {
+export const STRUCTURE = trStructure({
   sections: [['인트로', 4], ['벌스', 8], ['프리코러스', 4], ['코러스', 8], ['브릿지', 8], ['마지막 코러스', 8], ['아웃트로', 4]],
   order: ['인트로', '벌스', '프리코러스', '코러스', '벌스', '프리코러스', '코러스', '브릿지', '마지막 코러스', '아웃트로'],
-};
+});

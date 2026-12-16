@@ -1,3 +1,4 @@
+import { tr, trStructure } from './i18n.js';
 // 장르별 편곡 재료: 악기, 화음·베이스 리듬, 구간별 드럼, 빌드업 방식, 펌핑(사이드체인), 추천 빠르기
 // 드럼 패턴은 한 마디(16칸) 기준 { 줄: [[칸, 세기], ...] }
 
@@ -8,7 +9,7 @@ const alt16 = (a, b) => Array.from({ length: 16 }, (_, s) => [s, s % 2 ? b : a])
 const KPOP_MASTER = { bass: 1.5, treble: 3, target: -9 };
 
 // 곡 구성 템플릿. K팝은 코러스 뒤 보컬 찹 훅(포스트코러스)과 마지막 코러스 앞 댄스 브레이크가 특징
-export const STRUCTURES = {
+export const STRUCTURES = trAll({
   default: {
     sections: [['인트로', 4], ['벌스', 8], ['프리코러스', 4], ['코러스', 8], ['브릿지', 8], ['마지막 코러스', 8], ['아웃트로', 4]],
     order: ['인트로', '벌스', '프리코러스', '코러스', '벌스', '프리코러스', '코러스', '브릿지', '마지막 코러스', '아웃트로'],
@@ -17,7 +18,8 @@ export const STRUCTURES = {
     sections: [['인트로', 4], ['벌스', 8], ['프리코러스', 4], ['코러스', 8], ['포스트코러스', 4], ['브릿지', 8], ['댄스 브레이크', 4], ['마지막 코러스', 8], ['아웃트로', 4]],
     order: ['인트로', '벌스', '프리코러스', '코러스', '포스트코러스', '벌스', '프리코러스', '코러스', '포스트코러스', '브릿지', '댄스 브레이크', '마지막 코러스', '아웃트로'],
   },
-};
+});
+function trAll(o) { for (const k in o) o[k] = trStructure(o[k]); return o; }
 export function structureFor(genre) {
   return STRUCTURES[GENRES[genre]?.structure] || STRUCTURES.default;
 }

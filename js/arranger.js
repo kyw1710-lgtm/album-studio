@@ -1,4 +1,5 @@
 // 자동 편곡: 멜로디를 읽어서 코드를 찾고, 화음·패드·베이스·드럼 트랙을 스타일에 맞게 채운다
+import { tr } from './i18n.js';
 import { harmonizeMelody, fitChords, chordNotes, bassNotes, chordName, colorChords } from './theory.js';
 import { INSTRUMENTS, BASS_INSTRUMENTS } from './instruments.js';
 import { makeTrack } from './store.js';
@@ -34,11 +35,11 @@ export function pickMelody(song, sec) {
 }
 
 const ROLE_INFO = {
-  chords: { name: '화음 (자동)', fx: { volume: 0.68, pan: -0.15, reverb: 0.18, delay: 0, tone: 0.9 } },
-  pad: { name: '패드 (자동)', fx: { volume: 0.55, pan: 0.15, reverb: 0.4, delay: 0, tone: 0.75 } },
-  arp: { name: '아르페지오 (자동)', fx: { volume: 0.42, pan: 0.3, reverb: 0.3, delay: 0.2, tone: 0.85 } },
-  bass: { name: '베이스 (자동)', fx: { volume: 0.8, pan: 0, reverb: 0.02, delay: 0, tone: 1 } },
-  drums: { name: '드럼 (자동)', fx: { volume: 0.85, pan: 0, reverb: 0.06, delay: 0, tone: 1 } },
+  chords: { name: tr('화음 (자동)'), fx: { volume: 0.68, pan: -0.15, reverb: 0.18, delay: 0, tone: 0.9 } },
+  pad: { name: tr('패드 (자동)'), fx: { volume: 0.55, pan: 0.15, reverb: 0.4, delay: 0, tone: 0.75 } },
+  arp: { name: tr('아르페지오 (자동)'), fx: { volume: 0.42, pan: 0.3, reverb: 0.3, delay: 0.2, tone: 0.85 } },
+  bass: { name: tr('베이스 (자동)'), fx: { volume: 0.8, pan: 0, reverb: 0.02, delay: 0, tone: 1 } },
+  drums: { name: tr('드럼 (자동)'), fx: { volume: 0.85, pan: 0, reverb: 0.06, delay: 0, tone: 1 } },
 };
 
 function roleTrack(song, role, type, inst, style) {
@@ -61,7 +62,7 @@ function roleTrack(song, role, type, inst, style) {
   if (role === 'arp') {
     // 보컬 찹은 가운데 가까이·딜레이 조금, 일반 아르페지오는 옆으로
     const chop = inst === 'vox';
-    t.name = chop ? '보컬 찹 (자동)' : '아르페지오 (자동)';
+    t.name = tr(chop ? '보컬 찹 (자동)' : '아르페지오 (자동)');
     Object.assign(t, chop ? { volume: 0.5, pan: 0.1, delay: 0.18, reverb: 0.25 } : { pan: 0.3 });
   }
   return t;
@@ -73,7 +74,7 @@ export function applySungMelody(song, notesBySec) {
   if (!t) {
     t = makeTrack('inst', 'lead', song.tracks);
     t.role = 'melody';
-    t.name = '멜로디 (노래에서)';
+    t.name = tr('멜로디 (노래에서)');
     t.mute = true;
     t.volume = 0.6;
     t.reverb = 0.15;

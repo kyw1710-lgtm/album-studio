@@ -1,4 +1,5 @@
 // 음반 스튜디오: 메인 화면, 탭, 각종 설정 시트
+import { tr, LANG, LANGS, setLang } from './i18n.js';
 import { store, uid, makeTrack } from './store.js';
 import { Engine, stepDur, segmentsWithBars, songBars, activeTake } from './engine.js';
 import { INSTRUMENTS, INSTRUMENT_ORDER, DRUM_ROWS, DRUM_KITS } from './instruments.js';
@@ -20,6 +21,7 @@ import { vocalToSectionNotes } from './transcribe.js';
 import { songToMidi } from './midi.js';
 import { makeZip, readZip } from './zip.js';
 import { db, requestPersist, cleanupAudio } from './db.js';
+import { isNative, saveFile, shareFile, initAds, maybeInterstitial, needsPrivacyOptions, showPrivacyOptions, PRIVACY_URL, openUrl } from './native.js';
 
 const $ = s => document.querySelector(s);
 store.load();
@@ -52,6 +54,7 @@ const app = {
   openArrange: id => openArrangeSheet(id),
   openGuide: () => openGuideSheet(store),
   downloadBlob: (b, n) => downloadBlob(b, n),
+  afterBigTask: () => maybeInterstitial(),
 };
 const editor = new Editor(app);
 const vocalEditor = new VocalEditor(app);
@@ -414,7 +417,7 @@ function duplicateTrack(id) {
     const src = x.tracks.find(t => t.id === id);
     if (!src) return;
     const copy = { ...JSON.parse(JSON.stringify(src)), ...makeTrack(src.type, src.instrument, x.tracks) };
-    Object.assign(copy, { volume: src.volume, pan: src.pan, reverb: src.reverb, delay: src.delay, tone: src.tone, name: `${src.name} 복사` });
+    Object.assign(copy, { volume: src.volume, pan: src.pan, reverb: src.reverb, delay: src.delay, tone: src.tone, name: tr(`${src.name} 복사`) });
     if (src.kit) copy.kit = src.kit;
     if (src.type === 'vocal') { copy.takes = src.takes.map(k => ({ ...k })); copy.activeTake = src.activeTake; copy.vocal = { ...src.vocal }; }
     x.tracks.splice(x.tracks.indexOf(src) + 1, 0, copy);
@@ -870,9 +873,15 @@ function switchSong(id) {
   vocals.loadSong(song());
 }
 
-const fmtDate = t => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtDate = t => new Date(t).toLocaleString(LANG === 'ko' ? 'ko-KR' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 function downloadBlob(blob, name) {
+  name = tr(name);
+  if (isNative) {
+    // 앱: 폰의 문서/AlbumStudio 폴더에 저장 (안 되면 공유 창)
+    return saveFile(blob, name).then(where => { if (where) toast(tr('저장했어요: {0}').replace('{0}', where)); })
+      .catch(e => alert(tr('저장하지 못했어요') + ': ' + e.message));
+  }
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: name });
   document.body.append(a);
@@ -966,7 +975,13 @@ function openSongsSheet() {
           onclick: () => downloadBlob(new Blob([store.exportJSON()], { type: 'application/json' }), `음반스튜디오_백업_${new Date().toISOString().slice(0, 10)}.json`),
         }, '가벼운 백업 (악보만)')),
       h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => fileInp.click() }, '백업 불러오기'),
-      fileInp);
+      fileInp,
+      h('div', { class: 'label', style: 'margin-top:18px' }, h('span', {}, '언어')),
+      h('div', { class: 'seg', translate: 'no' }, LANGS.map(([code, label]) =>
+        h('button', { class: code === LANG ? 'on' : '', onclick: () => { if (code !== LANG) setLang(code); } }, label))),
+      h('div', { class: 'btn-row', style: 'margin-top:8px' },
+        needsPrivacyOptions() ? h('button', { class: 'btn', onclick: () => showPrivacyOptions() }, '광고 개인정보 설정') : '',
+        h('button', { class: 'btn', onclick: () => openUrl(PRIVACY_URL) }, '개인정보처리방침')));
   });
 }
 
@@ -991,13 +1006,17 @@ function openExportSheet() {
           out.replaceChildren(
             h('audio', { controls: true, src: url, class: 'player' }),
             h('div', { class: 'btn-row' },
-              h('a', { class: 'btn primary', href: url, download: name }, icon('download'), ' 저장'),
-              canShare ? h('button', {
-                class: 'btn', onclick: () => navigator.share({ files: [file], title: song().name }).catch(() => {}),
-              }, icon('share'), ' 공유') : null),
+              isNative
+                ? h('button', { class: 'btn primary', onclick: () => downloadBlob(blob, name) }, icon('download'), ' 저장')
+                : h('a', { class: 'btn primary', href: url, download: name }, icon('download'), ' 저장'),
+              isNative ? h('button', { class: 'btn', onclick: () => shareFile(blob, name, song().name) }, icon('share'), ' 공유')
+                : canShare ? h('button', {
+                  class: 'btn', onclick: () => navigator.share({ files: [file], title: song().name }).catch(() => {}),
+                }, icon('share'), ' 공유') : ''),
             h('p', { class: 'sub' }, `${name} · ${(blob.size / 1048576).toFixed(1)}MB · 44.1kHz 16비트 스테레오`),
             h('p', { class: 'ok' }, `마스터링: ${st.before.toFixed(1)} → ${st.after.toFixed(1)} LUFS · 트루 피크 ${st.truePeakDb.toFixed(1)} dBTP`));
           btn.textContent = '다시 만들기';
+          maybeInterstitial();
         } catch (e) {
           console.error(e);
           toast('만들기에 실패했어요: ' + e.message);
@@ -1074,7 +1093,8 @@ function init() {
   requestPersist();
   cleanupAudio(store.usedTakeIds());
 
-  if ('serviceWorker' in navigator) {
+  initAds();
+  if ('serviceWorker' in navigator && !isNative) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 }

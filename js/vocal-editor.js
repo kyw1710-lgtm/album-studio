@@ -406,7 +406,7 @@ export class VocalEditor {
             this.vocals.ensure(this.song, this.track, k).catch(() => {});
           },
         }),
-        h('span', { class: 'grow' }, h('b', {}, k.name), h('br'), h('small', {}, `${fmt(k.duration)} · ${new Date(k.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`), warn),
+        h('span', { class: 'grow' }, h('b', {}, k.name), h('br'), h('small', {}, `${fmt(k.duration)} · ${new Date(k.createdAt).toLocaleString(document.documentElement.lang === 'en' ? 'en-US' : 'ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`), warn),
         h('button', { class: 'icon-btn', 'aria-label': '이 테이크만 듣기', onclick: () => this.soloTake(k) }, icon('play')),
         h('button', { class: 'icon-btn', 'aria-label': '테이크 설정', onclick: () => this.takeSheet(k) }, icon('more')));
     }));

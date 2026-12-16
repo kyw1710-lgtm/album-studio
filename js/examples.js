@@ -1,6 +1,7 @@
 // K팝 예제 틀: 이 앱을 위해 새로 만든 4마디 훅(멜로디 + 코드 진행)
 // 고르면 장르에 맞춰 편곡된 루프가 만들어지고, 원하면 바로 전체 곡까지 펼친다.
 // 멜로디는 [칸(16분음표), 으뜸음에서 반음 거리, 길이]. 코드는 마디마다 스케일 몇 도 화음인지.
+import { tr } from './i18n.js';
 import { createSong, makeTrack } from './store.js';
 import { chordForDegree, chordName } from './theory.js';
 import { GENRES } from './genres.js';
@@ -65,26 +66,29 @@ export const EXAMPLES = [
 
 // 예제 → 새 노래 (훅 한 구간: 멜로디 트랙 + 코드). 편곡은 app 쪽에서 장르로 채운다.
 export function buildExample(ex) {
-  const s = createSong(ex.name);
+  const s = createSong(tr(ex.name));
   s.bpm = ex.bpm;
   s.key = ex.key;
   s.scale = ex.scale;
   s.swing = GENRES[ex.genre]?.swing || 0;
   s.meta.genre = GENRES[ex.genre]?.name || '';
   const sec = s.sections[0];
-  sec.name = '훅';
+  sec.name = tr('훅');
   sec.bars = 4;
   const drum = s.tracks.find(t => t.type === 'drum');
   sec.data[drum.id] = [];
   const mel = makeTrack('inst', 'lead', s.tracks);
-  Object.assign(mel, { role: 'melody', name: '멜로디 (예제)', volume: 0.7, reverb: 0.22, delay: 0.12 });
+  Object.assign(mel, { role: 'melody', name: tr('멜로디 (예제)'), volume: 0.7, reverb: 0.22, delay: 0.12 });
   s.tracks.push(mel);
   sec.data[mel.id] = ex.mel.map(([st, o, l]) => ({ s: st, p: ex.tonic + o, l }));
   sec.chords = ex.deg.map((d, i) => ({ s: i * 16, l: 16, deg: d, ...chordForDegree(ex.key, ex.scale, d) }));
   // 가사 붙이기 안내: 마디마다 음 개수 = 붙일 글자 수
   const counts = [0, 1, 2, 3].map(b => ex.mel.filter(([st]) => st >= b * 16 && st < b * 16 + 16).length);
-  sec.lyrics = `(예제 훅 · ${sec.chords.map(c => chordName(c.rootPc, c.ints)).join(' - ')})\n`
-    + `음 하나에 글자 하나씩 붙여 보세요.\n${counts.map((n, i) => `${i + 1}마디: ${n}글자`).join(' / ')}\n`
-    + '같은 리듬이 되풀이되는 곳에 같은 말을 넣으면 훅이 귀에 꽂혀요.';
+  sec.lyrics = [
+    tr(`(예제 훅 · ${sec.chords.map(c => chordName(c.rootPc, c.ints)).join(' - ')})`),
+    tr('음 하나에 글자 하나씩 붙여 보세요.'),
+    counts.map((n, i) => tr(`${i + 1}마디: ${n}글자`)).join(' / '),
+    tr('같은 리듬이 되풀이되는 곳에 같은 말을 넣으면 훅이 귀에 꽂혀요.'),
+  ].join('\n');
   return s;
 }

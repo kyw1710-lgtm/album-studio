@@ -1,4 +1,5 @@
 // 곡 데이터 구조, 자동 저장(localStorage), 실행 취소/다시 실행, 설정, 음반
+import { tr } from './i18n.js';
 import { SCALES } from './theory.js';
 import { INSTRUMENTS, DRUM_KITS } from './instruments.js';
 import { VOCAL_PRESETS } from './fx.js';
@@ -13,7 +14,7 @@ export const TRACK_COLORS = ['#f97316', '#22d3ee', '#a78bfa', '#f472b6', '#34d39
 export const DEFAULT_VOCAL = { denoise: 2, tuneOn: true, strength: 0.8, speed: 0.35, preset: 'natural' };
 
 export function makeTrack(type, instrument, existing = []) {
-  const base = type === 'drum' ? '드럼' : type === 'vocal' ? '보컬' : (INSTRUMENTS[instrument]?.name || '악기');
+  const base = tr(type === 'drum' ? '드럼' : type === 'vocal' ? '보컬' : (INSTRUMENTS[instrument]?.name || '악기'));
   const names = new Set(existing.map(t => t.name));
   let name = base;
   for (let i = 2; names.has(name); i++) name = `${base} ${i}`;
@@ -45,7 +46,7 @@ function demoBeat(bars) {
 
 export const DEFAULT_META = { artist: '', featuring: '', lyricist: '', composer: '', arranger: '', explicit: false, genre: '' };
 
-export function createSong(name = '새 노래') {
+export function createSong(name = tr('새 노래')) {
   const drum = makeTrack('drum', null, []);
   const bass = makeTrack('inst', 'bass', [drum]);
   const sec = { id: uid(), name: 'A', bars: 2, data: { [drum.id]: demoBeat(2) }, lyrics: '' };
@@ -63,7 +64,7 @@ const clamp = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo,
 export function normalizeSong(raw) {
   const s = { ...raw };
   s.id = s.id || uid();
-  s.name = String(s.name || '이름 없는 노래');
+  s.name = String(s.name || tr('이름 없는 노래'));
   s.bpm = Math.round(clamp(s.bpm, 50, 200, 96));
   s.key = Math.round(clamp(s.key, 0, 11, 0));
   if (!SCALES[s.scale]) s.scale = 'minor';
@@ -73,7 +74,7 @@ export function normalizeSong(raw) {
     const n = {
       ...t,
       id: t.id || uid(),
-      name: String(t.name || '트랙'),
+      name: String(t.name || tr('트랙')),
       type,
       instrument: type === 'inst' ? (INSTRUMENTS[t.instrument] ? t.instrument : 'piano') : type,
       volume: clamp(t.volume, 0, 1, 0.75),
@@ -113,7 +114,7 @@ export function normalizeSong(raw) {
 
 export const DEFAULT_SETTINGS = { metronome: false, countIn: 1, latencyMs: null, phoneNs: false };
 
-export function createAlbum(title = '나의 첫 음반') {
+export function createAlbum(title = tr('나의 첫 음반')) {
   return { id: uid(), title, artist: '', genre: '', releaseDate: '', label: '', songIds: [], coverKey: null, createdAt: Date.now() };
 }
 
@@ -132,7 +133,7 @@ class Store {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { s = null; }
     if (!s || !Array.isArray(s.songs) || !s.songs.length) {
-      const song = createSong('첫 번째 노래');
+      const song = createSong(tr('첫 번째 노래'));
       s = { songs: [song], currentId: song.id };
     }
     s.songs = s.songs.map(normalizeSong);
@@ -236,7 +237,7 @@ class Store {
 
   addSong(song) {
     const names = new Set(this.state.songs.map(s => s.name));
-    let name = '새 노래';
+    let name = tr('새 노래');
     for (let i = 2; names.has(name); i++) name = `새 노래 ${i}`;
     const s = song || createSong(name);
     this.state.songs.push(s);
@@ -250,7 +251,7 @@ class Store {
   deleteSong(id) {
     this.state.songs = this.state.songs.filter(s => s.id !== id);
     for (const a of this.state.albums) a.songIds = a.songIds.filter(x => x !== id);
-    if (!this.state.songs.length) this.state.songs.push(createSong('새 노래'));
+    if (!this.state.songs.length) this.state.songs.push(createSong(tr('새 노래')));
     if (!this.state.songs.find(s => s.id === this.state.currentId)) this.state.currentId = this.state.songs[0].id;
     this.clearHistory();
     this.saveNow();
