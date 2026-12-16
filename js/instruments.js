@@ -98,7 +98,7 @@ const fKey = f => Math.round(f * 10) / 10;
 function pianoBuffer(ctx, f) {
   return cached(ctx, 'piano:' + fKey(f), sr => {
     const midi = 69 + 12 * Math.log2(f / 440);
-    const dur = Math.max(1.6, Math.min(5, 4.6 - (midi - 48) * 0.05));
+    const dur = Math.max(3.2, Math.min(5.5, 5 - (midi - 48) * 0.04));
     const len = Math.floor(sr * dur);
     const buf = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: sr });
     const L = buf.getChannelData(0), R = buf.getChannelData(1);
@@ -137,6 +137,7 @@ function pianoBuffer(ctx, f) {
     for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
     const norm = 0.9 / (pk || 1);
     for (let i = 0; i < len; i++) { L[i] *= norm; R[i] *= norm; }
+    fadeTail([L, R], len, 0.35);
     return buf;
   });
 }
@@ -144,7 +145,7 @@ function pianoBuffer(ctx, f) {
 // 기타: 카플러스-스트롱 (튕긴 현을 실제처럼 흉내 내는 방식)
 function stringBuffer(ctx, f, bright = 0.5) {
   return cached(ctx, `str:${fKey(f)}:${bright}`, sr => {
-    const len = Math.floor(sr * 2.4);
+    const len = Math.floor(sr * 3.4);
     const buf = new AudioBuffer({ numberOfChannels: 1, length: len, sampleRate: sr });
     const d = buf.getChannelData(0);
     const N = sr / f;
@@ -172,8 +173,15 @@ function stringBuffer(ctx, f, bright = 0.5) {
     for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(d[i]));
     const norm = 0.9 / (pk || 1);
     for (let i = 0; i < len; i++) d[i] *= norm;
+    fadeTail([d], len, 0.35);
     return buf;
   });
+}
+
+// 미리 만든 소리의 끝부분을 부드럽게 0으로 → 긴 음을 눌러도 "틱" 하고 끊기지 않음
+function fadeTail(chs, len, frac) {
+  const n = Math.floor(len * frac), from = len - n;
+  for (const ch of chs) for (let i = from; i < len; i++) ch[i] *= 0.5 + 0.5 * Math.cos(Math.PI * (i - from) / n);
 }
 
 function playBuffer(ctx, buf, t, stopAt) {
@@ -216,16 +224,16 @@ function riser(ctx, out, t, v, dur) {
   const len = Math.max(0.5, dur || 2);
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(v * 0.35, t + len * 0.97);
+  g.gain.exponentialRampToValueAtTime(v * 0.12, t + len * 0.97);
   g.gain.linearRampToValueAtTime(0.0001, t + len);
-  const bp = filter(ctx, 'bandpass', 400, 1.6);
+  const bp = filter(ctx, 'bandpass', 400, 2.5);
   bp.frequency.setValueAtTime(400, t);
-  bp.frequency.exponentialRampToValueAtTime(9000, t + len);
+  bp.frequency.exponentialRampToValueAtTime(5000, t + len);
   noise(ctx, t, len + 0.05).connect(bp).connect(g).connect(out);
   // 위로 올라가는 음 (톱니파 두 개)
   const tg = ctx.createGain();
   tg.gain.setValueAtTime(0.0001, t);
-  tg.gain.exponentialRampToValueAtTime(v * 0.06, t + len * 0.97);
+  tg.gain.exponentialRampToValueAtTime(v * 0.07, t + len * 0.97);
   tg.gain.linearRampToValueAtTime(0.0001, t + len);
   for (const det of [-12, 12]) {
     const o = osc(ctx, 'sawtooth', 110, t, t + len + 0.05, det);
@@ -242,8 +250,8 @@ function impact(ctx, out, t, v) {
   const sh = ctx.createWaveShaper();
   sh.curve = driveCurve();
   o.connect(gain(ctx, 1.5)).connect(sh).connect(g).connect(out);
-  const ng = perc(ctx, t, v * 0.3, 0.9, 0.002);
-  noise(ctx, t, 1).connect(filter(ctx, 'lowpass', 2500)).connect(ng).connect(out);
+  const ng = perc(ctx, t, v * 0.15, 0.6, 0.002);
+  noise(ctx, t, 0.7).connect(filter(ctx, 'lowpass', 1800)).connect(ng).connect(out);
 }
 
 function chokeOpenHat(out, t) {
@@ -329,10 +337,21 @@ const DRUMS = {
 
 // 808 하이햇·심벌용 금속성 소리 (사각파 6개)
 function metal(ctx, t, len) {
-  const sum = ctx.createGain();
-  sum.gain.value = 0.25;
-  for (const f of [205.3, 304.4, 369.6, 522.7, 540, 800]) osc(ctx, 'square', f * 1.5, t, t + len).connect(sum);
-  return sum;
+  const buf = cached(ctx, 'metal', sr => {
+    const n = Math.floor(sr * 1.6);
+    const b = new AudioBuffer({ numberOfChannels: 1, length: n, sampleRate: sr });
+    const d = b.getChannelData(0);
+    for (const f of [205.3, 304.4, 369.6, 522.7, 540, 800]) {
+      const per = sr / (f * 1.5);
+      for (let i = 0; i < n; i++) d[i] += ((i % per) < per / 2 ? 0.25 : -0.25);
+    }
+    return b;
+  });
+  const s = ctx.createBufferSource();
+  s.buffer = buf;
+  s.start(t);
+  s.stop(t + Math.min(len, buf.duration));
+  return s;
 }
 
 const DRUMS_808 = {
@@ -668,10 +687,10 @@ Object.assign(INSTRUMENTS, {
     name: '슈퍼소우', desc: '넓고 화려한 K팝·EDM 신스', center: 60,
     play(ctx, out, t, f, dur, v) {
       // 톱니파 7개를 조금씩 어긋나게 좌우로 펼친다
-      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.085, a: 0.012, d: 0.3, s: 0.8, r: 0.25 });
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.1, a: 0.012, d: 0.3, s: 0.8, r: 0.25 });
       const hp = filter(ctx, 'highpass', 160, 0.7);
       const lp = filter(ctx, 'lowpass', 7500, 0.6);
-      [[-26, -0.9], [-17, -0.6], [-8, -0.3], [0, 0], [8, 0.3], [17, 0.6], [26, 0.9]].forEach(([det, pan], i) => {
+      [[-24, -0.85], [-11, -0.45], [0, 0], [11, 0.45], [24, 0.85]].forEach(([det, pan], i) => {
         osc(ctx, 'sawtooth', f, t + i * 0.0007, stopAt, det).connect(panner(ctx, pan)).connect(hp);
       });
       osc(ctx, 'sawtooth', f / 2, t, stopAt).connect(gain(ctx, 0.35)).connect(hp);

@@ -88,7 +88,7 @@ function scheduleStep(env, seg, step, t) {
       const g = env.getOut(tr).duck;
       if (!g) continue;
       const tt = t + swing;
-      g.gain.setTargetAtTime(1 - Math.min(0.85, tr.pump), tt, 0.004);
+      g.gain.setTargetAtTime(1 - Math.min(0.85, tr.pump), tt, 0.008);
       g.gain.setTargetAtTime(1, tt + 0.03, Math.max(0.03, sd * 1.1));
     }
   }
@@ -217,7 +217,8 @@ export class Engine {
     }
     const sd = stepDur(song.bpm);
     if (this.nextTime < ctx.currentTime - 0.2) this.nextTime = ctx.currentTime + 0.02;
-    const horizon = ctx.currentTime + 0.12;
+    // 0.25초 앞까지 미리 예약: 휴대폰이 잠깐 버벅여도 소리가 끊기거나 튀지 않게
+    const horizon = ctx.currentTime + 0.25;
     const env = {
       ctx, song, sd,
       getOut: tr => this.getOut(song, tr),
