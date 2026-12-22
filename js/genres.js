@@ -37,8 +37,8 @@ export const GENRES = {
     },
   },
   kpop: {
-    name: 'K팝 댄스', desc: '슈퍼소우 + 보컬 찹 훅 + 네 박 킥 코러스, 포스트코러스·댄스 브레이크', bpm: 120,
-    chord: { inst: 'pluck', style: 'synco' }, pad: 'supersaw', arp: { inst: 'vox', style: 'chop' },
+    name: 'K팝 댄스', desc: '슈퍼소우 + 잘게 끊는 훅 + 네 박 킥 코러스, 포스트코러스·댄스 브레이크', bpm: 120,
+    chord: { inst: 'pluck', style: 'synco' }, pad: 'supersaw', arp: { inst: 'glass', style: 'chop' },
     bass: { inst: 'synthbass', style: 'synco' }, kit: 'kpop', build: 'roll', pump: 0.4, color: 'add9',
     structure: 'kpop', introHook: true, master: KPOP_MASTER,
     drums: {
@@ -48,8 +48,8 @@ export const GENRES = {
     },
   },
   kpop_bounce: {
-    name: 'K팝 바운스', desc: '통통 튀는 저지클럽풍 킥 + 핑거 스냅 + 보컬 찹', bpm: 140,
-    chord: { inst: 'epiano', style: 'hold' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    name: 'K팝 바운스', desc: '통통 튀는 저지클럽풍 킥 + 핑거 스냅 + 맑은 훅', bpm: 140,
+    chord: { inst: 'epiano', style: 'hold' }, pad: 'pad', arp: { inst: 'glass', style: 'chop' },
     bass: { inst: 'sub808', style: 'hold' }, kit: 'kpop', build: 'roll', pump: 0.3, color: 'add9',
     structure: 'kpop', introHook: true, master: KPOP_MASTER,
     drums: {
@@ -60,7 +60,7 @@ export const GENRES = {
   },
   kpop_garage: {
     name: 'K팝 이지리스닝', desc: 'UK 개러지풍 2스텝 + 부드러운 7화음 + 스윙', bpm: 132, swing: 40,
-    chord: { inst: 'epiano', style: 'synco' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    chord: { inst: 'epiano', style: 'synco' }, pad: 'pad', arp: { inst: 'glass', style: 'chop' },
     bass: { inst: 'sub808', style: 'synco' }, kit: 'kpop', build: 'roll', pump: 0.25, color: '7',
     structure: 'kpop', introHook: true, master: KPOP_MASTER,
     drums: {
@@ -71,7 +71,7 @@ export const GENRES = {
   },
   kpop_trap: {
     name: 'K팝 걸크러시', desc: '하프타임 트랩 + 묵직한 808 + 어두운 스트링', bpm: 140,
-    chord: { inst: 'epiano', style: 'hold' }, pad: 'strings', arp: { inst: 'vox', style: 'chop' },
+    chord: { inst: 'epiano', style: 'hold' }, pad: 'strings', arp: { inst: 'glass', style: 'chop' },
     bass: { inst: 'sub808', style: 'trap808' }, kit: 'kpop', build: 'trap', pump: 0, color: '7',
     structure: 'kpop', introHook: true, master: KPOP_MASTER,
     drums: {
@@ -83,7 +83,7 @@ export const GENRES = {
   // sig: 다시 편곡해도 지켜야 하는 그 장르만의 베이스·화음
   kpop_house: {
     name: 'K팝 하우스', desc: '피아노 스탭 + 네 박 킥 + 엇박 오픈햇, 세련된 클럽 느낌', bpm: 124,
-    chord: { inst: 'piano', style: 'synco' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    chord: { inst: 'piano', style: 'synco' }, pad: 'pad', arp: { inst: 'glass', style: 'chop' },
     bass: { inst: 'synthbass', style: 'octave' }, kit: 'kpop', build: 'edm', pump: 0.45, color: '7',
     structure: 'kpop', introHook: true, master: KPOP_MASTER,
     sig: { bass: [['synthbass', 'octave'], ['synthbass', 'offbeat'], ['bass', 'groove']], chord: [['piano', 'synco'], ['organ', 'offbeat'], ['piano', 'offbeat']] },

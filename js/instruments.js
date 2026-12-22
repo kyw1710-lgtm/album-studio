@@ -703,7 +703,7 @@ Object.assign(INSTRUMENTS, {
     },
   },
   vox: {
-    name: '보컬 찹', desc: '잘라 붙인 목소리 같은 K팝 훅 소리', center: 72,
+    name: '전자 보컬 찹', desc: '잘라 붙인 목소리를 흉내 낸 신스 훅', center: 72,
     play(ctx, out, t, f, dur, v) {
       const { g, stopAt } = adsr(ctx, t, Math.min(dur, 0.5), { peak: v * 0.3, a: 0.004, d: 0.14, s: 0.55, r: 0.05 });
       const formants = VOWELS[Math.round(f * 7) % VOWELS.length];
@@ -750,7 +750,7 @@ function voice(ctx, t, f, dur, stopAt, dest, det = 0) {
 }
 Object.assign(INSTRUMENTS, {
   voxlead: {
-    name: '보컬 리드', desc: '"아~ 오~" 노래하듯 이어지는 목소리 멜로디', center: 67,
+    name: '전자 목소리 리드', desc: '"아~ 오~" 사람 목소리를 흉내 낸 신스 (진짜 목소리 아님)', center: 67,
     play(ctx, out, t, f, dur, v) {
       const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.27, a: 0.025, d: 0.2, s: 0.82, r: 0.14 });
       vibrato(ctx, t, stopAt, 5.6, 22, 0.28, voice(ctx, t, f, dur, stopAt, g));
@@ -759,7 +759,7 @@ Object.assign(INSTRUMENTS, {
     },
   },
   choir: {
-    name: '합창', desc: '여러 명이 겹쳐 부르는 넓은 화음', center: 64,
+    name: '전자 합창', desc: '합창을 흉내 낸 넓은 신스 화음', center: 64,
     play(ctx, out, t, f, dur, v) {
       const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.12, a: 0.06, d: 0.3, s: 0.88, r: 0.3 });
       for (const [det, pan] of [[-12, -0.7], [3, 0], [13, 0.7]]) {

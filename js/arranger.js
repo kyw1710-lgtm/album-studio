@@ -60,9 +60,9 @@ function roleTrack(song, role, type, inst, style) {
   if (type === 'inst') t.instrument = inst;
   if (role === 'chords') t.delay = style === 'edm' ? 0.16 : 0;
   if (role === 'arp') {
-    // 보컬 찹은 가운데 가까이·딜레이 조금, 일반 아르페지오는 옆으로
-    const chop = inst === 'vox';
-    t.name = tr(chop ? '보컬 찹 (자동)' : '아르페지오 (자동)');
+    // 짧게 끊는 훅은 가운데 가까이·딜레이 조금, 일반 아르페지오는 옆으로
+    const chop = inst === 'vox' || GENRES[style]?.arp?.style === 'chop';
+    t.name = tr(inst === 'vox' ? '보컬 찹 (자동)' : '아르페지오 (자동)');
     Object.assign(t, chop ? { volume: 0.5, pan: 0.1, delay: 0.18, reverb: 0.25 } : { pan: 0.3 });
   }
   return t;

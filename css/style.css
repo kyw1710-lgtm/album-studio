@@ -374,3 +374,9 @@ input[type=range] { width: 100%; accent-color: var(--c, var(--accent)); height: 
 
 /* 글자처럼 보이는 작은 버튼 */
 .linkish { background: none; border: 0; padding: 0; color: var(--accent, #a78bfa); text-decoration: underline; font: inherit; cursor: pointer; }
+
+/* 목소리 방식 */
+.voice-modes { display: grid; gap: 8px; margin-bottom: 10px; }
+.voice-modes .tile { min-height: 0; padding: 10px 12px; }
+.voice-modes b { display: flex; align-items: center; gap: 8px; }
+.vm-icon { font-size: 18px; }

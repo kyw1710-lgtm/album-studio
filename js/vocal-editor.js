@@ -3,7 +3,10 @@ import { h, icon, pushLayer, closeTop, openSheet, field, toast } from './dom.js'
 import { segmentsWithBars, songBars, stepDur, activeTake } from './engine.js';
 import { VOCAL_PRESETS } from './fx.js';
 import { measureLatency } from './recorder.js';
-import { uid } from './store.js';
+import { uid, makeTrack } from './store.js';
+import { VOICE_MODES, ROBOTS, voiceMode, guideTrack } from './vocals.js';
+import { vocalToSectionNotes } from './transcribe.js';
+import { tr as T } from './i18n.js';
 
 const PX_PER_BAR = 30;
 const DENOISE = ['끄기', '약하게', '보통', '강하게'];
@@ -70,6 +73,7 @@ export class VocalEditor {
     this.startSel = h('select', { class: 'inp sm', 'aria-label': '녹음 시작 위치', onchange: e => { this.startSeg = +e.target.value; this.drawTimeline(); this.renderPrompter(); } });
     this.takesEl = h('div', { class: 'takes' });
     this.procEl = h('div');
+    this.modeEl = h('div');
     this.statusEl = h('div', { class: 'proc-status' });
 
     const body = h('div', { class: 'vocal-body' },
@@ -82,6 +86,7 @@ export class VocalEditor {
             this.meter, this.recInfo)),
         h('p', { class: 'tip' }, '🎧 유선 이어폰을 끼고 녹음하세요. 스피커 소리가 마이크에 들어가면 반주가 같이 녹음돼요.'),
         this.recOptions = h('div')),
+      h('section', { class: 'card' }, h('h4', {}, '목소리 방식'), this.modeEl, this.statusEl),
       h('section', { class: 'card' }, h('h4', {}, '테이크'), this.takesEl,
         h('button', { class: 'btn block', onclick: () => this.importFile() }, '다른 앱에서 녹음한 파일 가져오기')),
       h('button', {
@@ -91,7 +96,7 @@ export class VocalEditor {
           this.app.openArrange(`vocal:${this.trackId}`);
         },
       }, h('b', {}, '✨ 내 노래에 맞춰 자동 편곡'), h('small', {}, '부른 음정을 악보로 옮기고, 어울리는 화음·베이스·드럼을 채워요')),
-      h('section', { class: 'card' }, h('h4', {}, '보정'), this.statusEl, this.procEl));
+      h('section', { class: 'card' }, h('h4', {}, '보정'), this.procEl));
     this.el.append(head, body);
   }
 
@@ -109,10 +114,14 @@ export class VocalEditor {
     this.renderRecButton();
     this.renderRecOptions();
     this.renderTakes();
+    this.renderMode();
     this.renderProc();
     this.renderStatus();
     this.renderPrompter();
     this.drawTimeline();
+    // 되돌리기 등으로 설정이 바뀌었으면 다시 처리한다
+    const take = activeTake(tr);
+    if (take && !this.recording && this.vocals.proc.has(take.id)) this.vocals.ensure(this.song, tr, take).catch(() => {});
   }
 
   // ── 타임라인 ──
@@ -345,7 +354,7 @@ export class VocalEditor {
     });
     const tr = this.store.song.tracks.find(t => t.id === rec.trackId);
     this.vocals.ensure(this.store.song, tr, take).catch(e => toast('보정 실패: ' + e.message));
-    toast('녹음했어요. 잡음 제거와 음정 보정을 하는 중이에요');
+    toast('녹음했어요. 고른 방식대로 목소리를 다듬는 중이에요');
   }
 
   async playFromStart() {
@@ -455,6 +464,72 @@ export class VocalEditor {
     });
   }
 
+  // ── 목소리 방식 ──
+  renderMode() {
+    const tr = this.track;
+    if (!tr) return;
+    const v = tr.vocal;
+    const tid = this.trackId;
+    const mode = voiceMode(tr);
+    const setV = fn => {
+      this.store.update(song => fn(song.tracks.find(t => t.id === tid).vocal));
+      const take = activeTake(this.track);
+      if (take) this.vocals.ensure(this.song, this.track, take).catch(() => {});
+    };
+    const items = [h('div', { class: 'voice-modes' }, Object.entries(VOICE_MODES).map(([k, m]) => h('button', {
+      class: 'tile' + (mode === k ? ' on' : ''), 'aria-pressed': String(mode === k),
+      onclick: () => { if (mode !== k) setV(x => { x.mode = k; if (k === 'natural') x.tuneOn = false; }); },
+    }, h('b', {}, h('span', { class: 'vm-icon' }, m.icon), h('span', {}, m.name)), h('small', {}, m.desc))))];
+    if (mode === 'robot') {
+      items.push(field('로봇 종류', h('div', { class: 'seg wide' }, Object.entries(ROBOTS).map(([k, name]) =>
+        h('button', { class: v.robot === k ? 'on' : '', onclick: () => setV(x => { x.robot = k; }) }, name)))));
+    }
+    if (mode === 'melody' || (mode === 'robot' && v.robot !== 'low')) {
+      const cur = guideTrack(this.song, tr);
+      const tracks = this.song.tracks.filter(t => t.type === 'inst');
+      items.push(field('따라 부를 음', h('select', {
+        class: 'inp', 'aria-label': '따라 부를 음', onchange: e => setV(x => { x.target = e.target.value || null; }),
+      }, mode === 'robot' || !cur ? h('option', { value: '', selected: !cur }, '내가 부른 음 (키에 맞춤)') : null,
+      tracks.map(t => h('option', { value: t.id, selected: cur?.id === t.id }, t.name)))));
+      if (mode === 'melody' && !cur) items.push(h('p', { class: 'sub' }, '멜로디 트랙이 아직 없어서 부른 음을 키에 맞춰 드려요. 아래 버튼으로 악보를 꺼내면 음을 하나씩 고칠 수 있어요.'));
+      items.push(field('높이', h('div', { class: 'seg wide' }, [[-1, '낮게'], [0, '내 목소리에 맞게'], [1, '높게']].map(([o, name]) =>
+        h('button', { class: (v.octave || 0) === o ? 'on' : '', onclick: () => setV(x => { x.octave = o; }) }, name)))));
+    }
+    if (mode === 'melody') {
+      items.push(field('느낌', h('input', {
+        type: 'range', min: 0, max: 1, step: 0.05, value: 1 - v.human, 'aria-label': '느낌', style: `--c:${tr.color}`,
+        onchange: e => setV(x => { x.human = Math.round((1 - e.target.value) * 100) / 100; }),
+      }), h('div', { class: 'range-ends' }, h('span', {}, '자연스럽게'), h('span', {}, '또렷하게'))),
+      h('button', { class: 'btn block', onclick: () => this.pullNotes() }, '🎼 부른 음을 악보로 꺼내 직접 고치기'));
+    }
+    this.modeEl.replaceChildren(...items);
+  }
+
+  // 부른 음정을 소리 없는 악보 트랙으로 옮기고, 목소리가 그 악보를 따라가게 한다
+  async pullNotes() {
+    const tid = this.trackId;
+    const take = activeTake(this.track);
+    if (!take) { toast('먼저 노래를 녹음해 주세요'); return; }
+    try {
+      const p = await this.vocals.ensure(this.song, this.track, take);
+      const map = p?.f0 ? vocalToSectionNotes(this.song, take, p) : new Map();
+      if (!map.size) { toast('노래에서 음정을 찾지 못했어요. 또렷하게 "아~" 또는 가사로 불러 주세요'); return; }
+      let name = '';
+      this.store.update(song => {
+        const t = makeTrack('inst', 'piano', song.tracks);
+        t.name = name = T('보컬 악보');
+        for (let i = 2; song.tracks.some(x => x.name === t.name); i++) t.name = name = `${T('보컬 악보')} ${i}`;
+        t.mute = true;
+        t.role = 'vguide';
+        song.tracks.push(t);
+        for (const sec of song.sections) sec.data[t.id] = (map.get(sec.id) || []).map(n => ({ ...n, v: 0.8 }));
+        song.tracks.find(x => x.id === tid).vocal.target = t.id;
+      });
+      this.vocals.ensure(this.song, this.track, take).catch(() => {});
+      toast(`'${name}' 트랙을 만들었어요. 뒤로 가서 그 트랙의 음을 옮기면 목소리도 따라가요`);
+    } catch (e) { toast('보정 실패: ' + e.message); }
+  }
+
   // ── 보정 설정 ──
   renderProc() {
     const tr = this.track;
@@ -469,21 +544,22 @@ export class VocalEditor {
         if (take) this.vocals.ensure(this.song, t, take).catch(() => {});
       }
     };
+    const natural = voiceMode(tr) === 'natural';
     const robot = 1 - v.speed / 0.6;
     const strLabel = h('span', { class: 'muted' }, `${Math.round(v.strength * 100)}%`);
     const spdLabel = h('span', { class: 'muted' }, robot > 0.85 ? '로봇 효과' : robot > 0.5 ? '또렷하게' : '자연스럽게');
-    this.procEl.replaceChildren(
+    this.procEl.replaceChildren(...[
       field('잡음 제거', h('div', { class: 'seg wide' }, DENOISE.map((l, i) =>
         h('button', { class: v.denoise === i ? 'on' : '', onclick: () => setV(t => { t.vocal.denoise = i; }) }, l)))),
-      h('div', { class: 'opt-row' },
+      natural ? h('div', { class: 'opt-row' },
         h('span', {}, '음정 보정 (오토튠)', h('small', {}, ` 키: 곡 설정의 키·스케일 기준`)),
-        h('button', { class: 'toggle' + (v.tuneOn ? ' on' : ''), onclick: () => setV(t => { t.vocal.tuneOn = !t.vocal.tuneOn; }) }, v.tuneOn ? '켜짐' : '꺼짐')),
-      v.tuneOn ? field(h('span', {}, '보정 강도 · ', strLabel), h('input', {
+        h('button', { class: 'toggle' + (v.tuneOn ? ' on' : ''), onclick: () => setV(t => { t.vocal.tuneOn = !t.vocal.tuneOn; }) }, v.tuneOn ? '켜짐' : '꺼짐')) : null,
+      natural && v.tuneOn ? field(h('span', {}, '보정 강도 · ', strLabel), h('input', {
         type: 'range', min: 0, max: 1, step: 0.05, value: v.strength, style: `--c:${tr.color}`,
         oninput: e => { strLabel.textContent = `${Math.round(e.target.value * 100)}%`; },
         onchange: e => setV(t => { t.vocal.strength = +e.target.value; }),
       })) : null,
-      v.tuneOn ? field(h('span', {}, '보정 속도 · ', spdLabel), h('input', {
+      natural && v.tuneOn ? field(h('span', {}, '보정 속도 · ', spdLabel), h('input', {
         type: 'range', min: 0, max: 1, step: 0.05, value: robot, style: `--c:${tr.color}`,
         oninput: e => { const r = +e.target.value; spdLabel.textContent = r > 0.85 ? '로봇 효과' : r > 0.5 ? '또렷하게' : '자연스럽게'; },
         onchange: e => setV(t => { t.vocal.speed = Math.round((1 - +e.target.value) * 0.6 * 100) / 100; }),
@@ -498,7 +574,7 @@ export class VocalEditor {
         h('button', {
           class: 'toggle' + (this.vocals.useRaw ? ' on' : ''),
           onclick: () => { this.vocals.useRaw = !this.vocals.useRaw; this.renderProc(); toast(this.vocals.useRaw ? '원본으로 들어요' : '보정본으로 들어요'); },
-        }, this.vocals.useRaw ? '원본' : '보정본')));
+        }, this.vocals.useRaw ? '원본' : '보정본'))].filter(Boolean));
   }
 
   renderStatus() {
@@ -513,7 +589,7 @@ export class VocalEditor {
     } else if (st?.error) {
       this.statusEl.replaceChildren(h('small', { class: 'warn' }, `처리 실패: ${st.error}`));
     } else if (this.vocals.proc.get(take.id)?.key === this.vocals.settingsKey(this.song, tr)) {
-      this.statusEl.replaceChildren(h('small', { class: 'ok' }, '✓ 보정 완료 · 재생하면 보정된 목소리가 나와요'));
+      this.statusEl.replaceChildren(h('small', { class: 'ok' }, '✓ 준비 완료 · 재생하면 이 방식으로 들려요'));
     } else {
       this.statusEl.replaceChildren(h('small', { class: 'muted' }, '보정 준비 중...'));
     }

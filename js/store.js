@@ -11,7 +11,10 @@ export const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toS
 
 export const TRACK_COLORS = ['#f97316', '#22d3ee', '#a78bfa', '#f472b6', '#34d399', '#facc15', '#60a5fa', '#fb7185'];
 
-export const DEFAULT_VOCAL = { denoise: 2, tuneOn: true, strength: 0.8, speed: 0.35, preset: 'natural' };
+export const DEFAULT_VOCAL = {
+  mode: 'natural', target: null, robot: 'vocoder', human: 0.6, octave: 0,
+  denoise: 2, tuneOn: false, strength: 0.8, speed: 0.35, preset: 'natural',
+};
 
 export function makeTrack(type, instrument, existing = []) {
   const base = tr(type === 'drum' ? '드럼' : type === 'vocal' ? '보컬' : (INSTRUMENTS[instrument]?.name || '악기'));

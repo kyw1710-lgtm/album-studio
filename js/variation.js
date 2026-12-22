@@ -23,7 +23,7 @@ const FAMILY = {
     chord: [['pluck', 'synco'], ['pluck', 'offbeat'], ['epiano', 'synco'], ['piano', 'beat'], ['pluck', 'eighth'], ['supersaw', 'synco']],
     bass: [['synthbass', 'synco'], ['synthbass', 'offbeat'], ['synthbass', 'octave'], ['sub808', 'synco'], ['bass', 'groove']],
     pad: ['pad', 'supersaw', 'strings'],
-    arp: [['vox', 'chop'], ['bell', 'arp'], ['pluck', 'arp16'], ['vox', 'arp']],
+    arp: [['glass', 'chop'], ['bell', 'arp'], ['pluck', 'arp16'], ['mallet', 'arp']],
     color: ['add9', '7', null],
   },
   pop: {
@@ -44,7 +44,7 @@ const FAMILY = {
     chord: [['epiano', 'hold'], ['epiano', 'synco'], ['piano', 'hold'], ['bell', 'arp'], ['strings', 'hold']],
     bass: [['sub808', 'trap808'], ['sub808', 'hold'], ['sub808', 'synco']],
     pad: ['strings', 'pad'],
-    arp: [['vox', 'chop'], ['bell', 'arp']],
+    arp: [['glass', 'chop'], ['bell', 'arp']],
     color: ['7', 'add9'],
   },
   acoustic: {

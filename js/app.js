@@ -105,6 +105,7 @@ async function setWake(on) {
   } catch { /* 지원하지 않는 환경 */ }
 }
 
+let waitingVoice = false;
 async function togglePlay() {
   if (vocalEditor.recording) { vocalEditor.stopRecording(); return; }
   if (engine.playing) { stopPlayback(); return; }
@@ -114,7 +115,14 @@ async function togglePlay() {
   }
   await engine.ensure();
   engine.syncMix(song());
-  vocals.ensureSong(song()).catch(() => {});
+  // 방식이나 악보를 바꾼 뒤 첫 재생이면 목소리가 준비될 때까지 잠깐 기다린다
+  if (!vocals.ready(song())) {
+    if (waitingVoice) return;
+    waitingVoice = true;
+    toast('목소리를 다듬는 중이에요. 끝나면 바로 재생해요');
+    try { await vocals.ensureSong(song()); } finally { waitingVoice = false; }
+    if (engine.playing) return;
+  }
   engine.play(() => song(), () => ({ mode: ui.playMode, sectionId: section().id, metronome: store.settings.metronome }));
   setWake(true);
 }
@@ -326,7 +334,7 @@ function showTab(t) {
 function openAddTrackSheet() {
   openSheet('트랙 추가', (body, api) => {
     const opts = [
-      ['vocal', null, '보컬 (녹음)', '내 목소리 녹음 · 잡음 제거 · 음정 보정'],
+      ['vocal', null, '보컬 (녹음)', '원하는 음으로 · 로봇 음성 · 내 목소리 그대로'],
       ['drum', null, '드럼 세트', '킥·스네어·하이햇 등 8가지'],
       ...INSTRUMENT_ORDER.map(k => ['inst', k, INSTRUMENTS[k].name, INSTRUMENTS[k].desc]),
     ];

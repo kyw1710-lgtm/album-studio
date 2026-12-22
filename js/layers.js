@@ -10,12 +10,14 @@ import { rng } from './variation.js';
 // main: 주 멜로디, dbl: 옥타브, harm: 화음, riff: 훅 리프
 export const MELODY_SOUNDS = [
   { id: 'auto', name: '장르에 맞게' },
-  { id: 'vocal', name: '노래하듯', main: 'voxlead', dbl: 'airlead', harm: 'choir', riff: 'hyperlead' },
-  { id: 'hyper', name: '하이퍼·Y2K', main: 'hyperlead', dbl: 'glass', harm: 'voxlead', riff: 'brass' },
-  { id: 'dreamy', name: '몽환·이지리스닝', main: 'airlead', dbl: 'glass', harm: 'choir', riff: 'mallet' },
-  { id: 'dark', name: '걸크러시', main: 'voxlead', dbl: 'hyperlead', harm: 'choir', riff: 'flute' },
-  { id: 'retro', name: '레트로 신스', main: 'lead', dbl: 'supersaw', harm: 'choir', riff: 'brass' },
+  { id: 'vocal', name: '팝 리드', main: 'lead', dbl: 'airlead', harm: 'strings', riff: 'pluck' },
+  { id: 'hyper', name: '하이퍼·Y2K', main: 'hyperlead', dbl: 'glass', harm: 'supersaw', riff: 'brass' },
+  { id: 'dreamy', name: '몽환·이지리스닝', main: 'airlead', dbl: 'glass', harm: 'strings', riff: 'mallet' },
+  { id: 'dark', name: '걸크러시', main: 'flute', dbl: 'hyperlead', harm: 'strings', riff: 'brass' },
+  { id: 'retro', name: '레트로 신스', main: 'lead', dbl: 'supersaw', harm: 'strings', riff: 'brass' },
   { id: 'keys', name: '건반·발라드', main: 'piano', dbl: 'glass', harm: 'strings', riff: 'bell' },
+  // 전자 목소리는 호불호가 커서 직접 고를 때만 쓴다
+  { id: 'synthvox', name: '전자 목소리', main: 'voxlead', dbl: 'airlead', harm: 'choir', riff: 'hyperlead', adlib: 'voxlead' },
 ];
 const BY_GENRE = {
   kpop: 'vocal', kpop_bounce: 'hyper', kpop_garage: 'dreamy', kpop_trap: 'dark', kpop_house: 'vocal', kpop_dnb: 'dreamy',
@@ -125,7 +127,7 @@ export function layerMelody(song, opts) {
   const S = soundFor(opts.sound, song.arrangeStyle);
   const on = opts.layers;
   if (opts.setMain) mel.instrument = S.main;
-  const inst = { harm: S.harm, dbl: S.dbl, adlib: S.main === 'piano' ? 'glass' : 'voxlead', riff: S.riff };
+  const inst = { harm: S.harm, dbl: S.dbl, adlib: S.adlib || (S.main === 'piano' || S.main === 'airlead' ? 'glass' : 'airlead'), riff: S.riff };
   const T = {};
   for (const [k, L] of Object.entries(LAYERS)) {
     let t = song.tracks.find(x => x.role === L.role);

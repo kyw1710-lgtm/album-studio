@@ -1,5 +1,6 @@
 // 무거운 계산은 화면이 멈추지 않도록 별도 작업자(워커)에서 한다
 import * as D from './dsp.js';
+import { targetCurve, monotone, vocoder } from './voicefx.js';
 
 const DENOISE = [0, 0.35, 0.6, 0.85];
 
@@ -18,7 +19,19 @@ self.onmessage = e => {
       progress(0.45, '음정 분석 중');
       const pitch = D.detectPitch(x, sr);
       let corrected = null;
-      if (opts.tuneOn) {
+      if (opts.mode === 'melody') {
+        progress(0.7, '원하는 음으로 옮기는 중');
+        const tc = targetCurve(pitch.f0, pitch.hop / sr, pitch.off / sr, opts.notes, opts);
+        x = D.psola(x, sr, pitch.f0, pitch.hop, pitch.off, tc.ratio);
+        corrected = tc.corrected;
+      } else if (opts.mode === 'robot') {
+        progress(0.7, '로봇 음성으로 바꾸는 중');
+        const tc = opts.robot === 'low' ? { corrected: monotone(pitch.f0, opts.key) }
+          : targetCurve(pitch.f0, pitch.hop / sr, pitch.off / sr, opts.notes, { ...opts, human: 0 });
+        corrected = tc.corrected;
+        x = opts.robot === 'tune' ? D.psola(x, sr, pitch.f0, pitch.hop, pitch.off, tc.ratio)
+          : vocoder(x, sr, corrected, pitch.hop, pitch.off, { sub: opts.robot === 'low' ? 0.2 : 0.22 });
+      } else if (opts.tuneOn) {
         progress(0.7, '음정 보정 중');
         const tc = D.tuneCurve(pitch.f0, pitch.hop / sr, opts);
         x = D.psola(x, sr, pitch.f0, pitch.hop, pitch.off, tc.ratio);

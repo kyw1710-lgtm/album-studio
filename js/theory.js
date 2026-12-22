@@ -54,7 +54,7 @@ export const CHORD_STYLES = [
   { id: 'arp16', name: '빠른 아르페지오' },
   { id: 'synco', name: 'K팝 당김음' },
   { id: 'offbeat', name: 'EDM 엇박' },
-  { id: 'chop', name: '보컬 찹 리듬' },
+  { id: 'chop', name: '잘게 끊는 훅 리듬' },
 ];
 export const BASS_STYLES = [
   { id: 'hold', name: '길게' },
