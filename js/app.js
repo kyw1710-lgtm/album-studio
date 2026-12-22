@@ -21,7 +21,7 @@ import { vocalToSectionNotes } from './transcribe.js';
 import { songToMidi } from './midi.js';
 import { makeZip, readZip } from './zip.js';
 import { db, requestPersist, cleanupAudio } from './db.js';
-import { isNative, saveFile, shareFile, initAds, maybeInterstitial, needsPrivacyOptions, showPrivacyOptions, PRIVACY_URL, openUrl } from './native.js';
+import { isNative, keepAwake, saveFile, shareFile, initAds, maybeInterstitial, needsPrivacyOptions, showPrivacyOptions, PRIVACY_URL, openUrl } from './native.js';
 
 const $ = s => document.querySelector(s);
 store.load();
@@ -73,7 +73,7 @@ store.onHistory = () => {
   $('#btn-redo').disabled = !store.canRedo;
   editor.renderUndo();
 };
-engine.onStateChange = () => { renderTransport(); if (!engine.playing) setWake(false); };
+engine.onStateChange = () => { renderTransport(); setWake(engine.playing); };
 engine.onEnded = () => {
   if (vocalEditor.recording) vocalEditor.stopRecording();
   renderTransport();
@@ -89,6 +89,7 @@ function doRedo() {
 // ───────── 재생 ─────────
 let wakeLock = null;
 async function setWake(on) {
+  if (isNative) { keepAwake(on); return; }
   try {
     if (on && 'wakeLock' in navigator && !wakeLock) {
       wakeLock = await navigator.wakeLock.request('screen');
@@ -1048,6 +1049,7 @@ async function showTabFromSheet(t) {
 
 // ───────── 시작 ─────────
 function init() {
+  store.onSaveError = () => alert('저장 공간이 부족해서 노래를 저장하지 못했어요. 내 노래 → 백업을 먼저 하고, 안 쓰는 노래를 지워 주세요.');
   $('#btn-songs').append(icon('menu'));
   $('#btn-export').append(icon('download'));
   $('#btn-undo').append(icon('undo'));

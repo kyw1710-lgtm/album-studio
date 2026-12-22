@@ -79,8 +79,22 @@ export function trackGain(song, track) {
   return track.volume * track.volume;
 }
 
+// 채널은 항상 스테레오로 고정한다. 자동으로 두면 모노 소리(킥)가 울리는 동안 스테레오 소리(클랩)가
+// 겹칠 때마다 크기가 3dB씩 튀어 "틱" 소리가 난다. 모노 소리의 원래 크기는 trim으로 맞춘다.
+const STEREO_INST = new Set(['piano', 'lead', 'pad', 'strings', 'supersaw']);
+export function channelTrim(track) {
+  if (track.type === 'drum') return track.kit === 'kpop' ? 0.8 : Math.SQRT1_2;
+  return track.type === 'inst' && STEREO_INST.has(track.instrument) ? 1 : Math.SQRT1_2;
+}
+export function stereoInput(ctx, gainValue) {
+  const g = gainNode(ctx, gainValue);
+  g.channelCount = 2;
+  g.channelCountMode = 'explicit';
+  return g;
+}
+
 export function buildChannel(ctx, dest, fx, song, track) {
-  const input = ctx.createGain();
+  const input = stereoInput(ctx, channelTrim(track));
   let last = input;
   const preset = track.type === 'vocal' ? (track.vocal?.preset || 'natural') : null;
   if (preset) {
@@ -116,6 +130,7 @@ export function buildChannel(ctx, dest, fx, song, track) {
 }
 
 export function updateChannel(ch, song, track, now) {
+  ch.input.gain.setTargetAtTime(channelTrim(track), now, 0.015);
   ch.vol.gain.setTargetAtTime(trackGain(song, track), now, 0.015);
   ch.pan.pan.setTargetAtTime(track.pan || 0, now, 0.015);
   ch.tone.frequency.setTargetAtTime(toneFreq(track.tone), now, 0.02);
@@ -146,6 +161,23 @@ function satCurve(drive) {
   }
   return c;
 }
+// 마지막 안전장치: 0.7까지는 그대로 두고, 그 위는 둥글게 눌러 0.97을 넘지 않게 한다.
+// WaveShaper는 입력이 1을 넘으면 딱 잘라 버리므로, 4배 줄여 넣고 곡선에서 되돌린다.
+const CLIP_RANGE = 4;
+let clipCurve = null;
+function softClip(ctx) {
+  if (!clipCurve) {
+    clipCurve = new Float32Array(8193);
+    for (let i = 0; i < clipCurve.length; i++) {
+      const y = ((i / (clipCurve.length - 1)) * 2 - 1) * CLIP_RANGE, a = Math.abs(y);
+      clipCurve[i] = a < 0.7 ? y : Math.sign(y) * (0.7 + 0.27 * Math.tanh((a - 0.7) / 0.27));
+    }
+  }
+  const s = ctx.createWaveShaper();
+  s.curve = clipCurve;
+  s.oversample = '2x';
+  return s;
+}
 function shaper(ctx, drive) {
   const s = ctx.createWaveShaper();
   s.curve = satCurve(drive);
@@ -153,12 +185,12 @@ function shaper(ctx, drive) {
   return s;
 }
 
-// 마스터: EQ → 글루 컴프 → (저음 배음 보강 병렬) → 리미터 → 부드러운 포화
+// 마스터: EQ → 글루 컴프 → (저음 배음 보강 병렬) → 리미터 → 부드러운 클리퍼
 // 저음 배음 보강: 폰 스피커는 100Hz 아래가 거의 안 나와서, 베이스의 배음을 만들어 "들리는 저음"을 더한다
 export function buildMaster(ctx, m = {}, withMeter = false) {
   const low = biquad(ctx, 'lowshelf', 110, 0.7, m.bass || 0);
   const high = biquad(ctx, 'highshelf', 9000, 0.7, m.treble || 0);
-  const pre = gainNode(ctx, 1.5);
+  const pre = gainNode(ctx, 1.1);
   const glue = compressor(ctx, -18, 2.5, 8, 0.015, 0.2);
   const sum = ctx.createGain();
   low.connect(high).connect(pre).connect(glue).connect(sum);
@@ -170,7 +202,7 @@ export function buildMaster(ctx, m = {}, withMeter = false) {
 
   const limiter = compressor(ctx, -3, 20, 0, 0.001, 0.08);
   const out = gainNode(ctx, 0.93);
-  sum.connect(limiter).connect(shaper(ctx, 1.3)).connect(out).connect(ctx.destination);
+  sum.connect(limiter).connect(gainNode(ctx, 1.35 / CLIP_RANGE)).connect(softClip(ctx)).connect(out).connect(ctx.destination);
   let meter = null;
   if (withMeter) {
     meter = ctx.createAnalyser();

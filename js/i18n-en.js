@@ -3,6 +3,7 @@ export default {
   // ── 공통·상단 ──
   '{0} 메이저': '{0} major', '{0} 마이너': '{0} minor', '{0} 블루스': '{0} blues', '{0} 도리안': '{0} dorian', '{0} 모든': '{0} chromatic',
   '아티스트 미정': 'Artist TBD',
+  '저장 공간이 부족해서 노래를 저장하지 못했어요. 내 노래 → 백업을 먼저 하고, 안 쓰는 노래를 지워 주세요.': "Storage is full, so your song couldn't be saved. Make a backup in My songs, then delete songs you don't need.",
   '음반 스튜디오': 'Album Studio',
   '내 노래': 'My songs', '노래 설정': 'Song settings', '실행 취소': 'Undo', '다시 실행': 'Redo', '내보내기': 'Export',
   '재생': 'Play', '정지': 'Stop', '구간 반복': 'Loop section', '전체 곡': 'Whole song', '구간': 'Sections',

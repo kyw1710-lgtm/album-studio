@@ -13,8 +13,8 @@
   --danger: #f05252;
   --ok: #34d399;
   --r: 14px;
-  --top: env(safe-area-inset-top, 0px);
-  --bot: calc(env(safe-area-inset-bottom, 0px) + var(--ad-h, 0px)); /* 앱 하단 광고 높이만큼 비켜 줌 */
+  --top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --bot: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)) + var(--ad-h, 0px)); /* 앱 하단 광고 높이만큼 비켜 줌 */
   color-scheme: dark;
 }
 

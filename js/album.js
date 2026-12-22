@@ -25,7 +25,7 @@ export async function renderMastered(song, vocals, onProgress) {
   const buf = await renderSong(song, { mode: 'song', vocalSource: (t, k) => vocals.bufferFor(t, k) });
   const channels = [buf.getChannelData(0).slice(), buf.getChannelData(1).slice()];
   const res = await runJob(
-    { type: 'master', channels, sr: buf.sampleRate, target: song.master?.target ?? -14, ceiling: -1 },
+    { type: 'master', channels, sr: buf.sampleRate, target: song.master?.target === undefined ? -14 : song.master.target, ceiling: -1 }, // null = 맞추지 않음
     channels.map(c => c.buffer),
     p => onProgress?.(0.5 + p * 0.4, '마스터링 중'));
   onProgress?.(1, '완료');

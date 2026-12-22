@@ -15,7 +15,8 @@ function noiseBuffer(ctx) {
 function noise(ctx, t, len) {
   const s = ctx.createBufferSource();
   s.buffer = noiseBuffer(ctx);
-  s.start(t);
+  s.loop = true; // 2초보다 긴 라이저·심벌도 중간에 끊기지 않게
+  s.start(t, Math.random() * 2); // 칠 때마다 다른 부분 → 기계처럼 똑같은 소리 반복 방지
   s.stop(t + len);
   return s;
 }
@@ -254,7 +255,7 @@ function impact(ctx, out, t, v) {
   noise(ctx, t, 0.7).connect(filter(ctx, 'lowpass', 1800)).connect(ng).connect(out);
 }
 
-function chokeOpenHat(out, t) {
+export function chokeOpenHat(out, t) {
   const g = out._ohh;
   if (!g) return;
   try {
@@ -341,9 +342,13 @@ function metal(ctx, t, len) {
     const n = Math.floor(sr * 1.6);
     const b = new AudioBuffer({ numberOfChannels: 1, length: n, sampleRate: sr });
     const d = b.getChannelData(0);
+    // 사각파를 배음으로 쌓아 만든다 (그냥 각지게 만들면 거친 디지털 잡음이 섞인다)
     for (const f of [205.3, 304.4, 369.6, 522.7, 540, 800]) {
-      const per = sr / (f * 1.5);
-      for (let i = 0; i < n; i++) d[i] += ((i % per) < per / 2 ? 0.25 : -0.25);
+      for (let k = 1; k * f * 1.5 < Math.min(sr * 0.45, 19000); k += 2) {
+        const w = 2 * Math.PI * k * f * 1.5 / sr, c = 2 * Math.cos(w), a = 1 / (Math.PI * k);
+        let y1 = -Math.sin(w), y0 = 0;
+        for (let i = 0; i < n; i++) { d[i] += y0 * a; const y = c * y0 - y1; y1 = y0; y0 = y; }
+      }
     }
     return b;
   });

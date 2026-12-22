@@ -410,16 +410,51 @@ export function lufs(channels, sr) {
 }
 
 // ───────── 리미터 ─────────
+// 4배 보간 필터 (샘플 사이의 진짜 피크 추정용)
+const TAPS = 8;
+const PHASES = [0.25, 0.5, 0.75].map(ph => {
+  const w = [];
+  for (let j = -TAPS + 1; j <= TAPS; j++) {
+    const x = j - ph;
+    const sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+    const win = 0.5 + 0.5 * Math.cos((Math.PI * x) / (TAPS + 1));
+    w.push(sinc * win);
+  }
+  return w;
+});
+
+// 샘플마다 양옆 사이로 솟는 피크까지 포함한 크기
+export function peakEnvelope(channels) {
+  const n = channels[0].length;
+  const env = new Float32Array(n);
+  let top = 0;
+  for (const ch of channels) for (let i = 0; i < n; i++) { const a = Math.abs(ch[i]); if (a > env[i]) env[i] = a; if (a > top) top = a; }
+  const floor = top * 0.25; // 작은 소리는 리미터에 걸리지 않으니 건너뛴다
+  for (const ch of channels) {
+    for (let i = TAPS; i < n - TAPS - 1; i++) {
+      if (Math.abs(ch[i]) < floor && Math.abs(ch[i + 1]) < floor) continue;
+      for (const w of PHASES) {
+        let v = 0;
+        for (let k = 0; k < w.length; k++) v += ch[i + k - TAPS + 1] * w[k];
+        v = Math.abs(v);
+        if (v > env[i]) env[i] = v;
+        if (v > env[i + 1]) env[i + 1] = v;
+      }
+    }
+  }
+  return env;
+}
+
 // 5ms 앞을 내다보고 소리가 천장을 넘기 전에 미리 줄인다
-export function limiter(channels, sr, ceilingDb = -1.3) {
+// env: peakEnvelope 결과(샘플 사이로 솟는 피크 포함), g: 그 뒤에 올린 배율
+export function limiter(channels, sr, ceilingDb = -1.3, env = peakEnvelope(channels), g = 1) {
   const c = Math.pow(10, ceilingDb / 20);
   const n = channels[0].length;
   const la = Math.max(1, Math.round(sr * 0.005));
   const rel = Math.exp(-1 / (sr * 0.08));
   const req = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    let p = 0;
-    for (const ch of channels) { const a = Math.abs(ch[i]); if (a > p) p = a; }
+    const p = env[i] * g;
     req[i] = p > c ? c / p : 1;
   }
   // 앞으로 la 칸 안의 최솟값 (덱으로 빠르게)
@@ -463,17 +498,6 @@ export function limiter(channels, sr, ceilingDb = -1.3) {
 
 // 디지털→아날로그 변환 시 생기는 진짜 최대값을 4배 보간으로 추정
 export function truePeak(channels) {
-  const taps = 8;
-  const phases = [0.25, 0.5, 0.75].map(ph => {
-    const w = [];
-    for (let j = -taps + 1; j <= taps; j++) {
-      const x = j - ph;
-      const sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
-      const win = 0.5 + 0.5 * Math.cos((Math.PI * x) / (taps + 1));
-      w.push(sinc * win);
-    }
-    return w;
-  });
   let peak = 0;
   for (const ch of channels) {
     const n = ch.length;
@@ -481,10 +505,10 @@ export function truePeak(channels) {
       const a = Math.abs(ch[i]);
       if (a > peak) peak = a;
       if (a < peak * 0.5) continue;
-      for (const w of phases) {
+      for (const w of PHASES) {
         let s = 0;
         for (let k = 0; k < w.length; k++) {
-          const idx = i + k - taps + 1;
+          const idx = i + k - TAPS + 1;
           if (idx >= 0 && idx < n) s += ch[idx] * w[k];
         }
         const v = Math.abs(s);
@@ -498,11 +522,21 @@ export function truePeak(channels) {
 // 마스터링: 목표 음량으로 맞추고 리미터로 마무리
 export function master(channels, sr, { target = -14, ceiling = -1 } = {}) {
   const before = lufs(channels, sr);
-  let gainDb = 0;
-  if (target != null && before > -60) gainDb = Math.max(-20, Math.min(18, target - before));
-  const g = Math.pow(10, gainDb / 20);
-  if (g !== 1) for (const ch of channels) for (let i = 0; i < ch.length; i++) ch[i] *= g;
-  limiter(channels, sr, ceiling - 0.4);
+  const wanted = target != null && before > -60;
+  let gainDb = wanted ? Math.max(-20, Math.min(18, target - before)) : 0;
+  const first = gainDb;
+  const env = peakEnvelope(channels);
+  const src = wanted ? channels.map(ch => ch.slice()) : null;
+  // 리미터가 깎는 만큼 목표보다 작아지므로, 모자란 만큼 더 올려 다시 한다 (소리가 뭉개지지 않게 +5dB까지만)
+  for (let round = 0; ; round++) {
+    const g = Math.pow(10, gainDb / 20);
+    if (src) channels.forEach((ch, c) => { for (let k = 0; k < ch.length; k++) ch[k] = src[c][k] * g; });
+    limiter(channels, sr, ceiling - 0.1, env, g);
+    if (!wanted || round === 3) break;
+    const short = target - lufs(channels, sr);
+    if (short < 0.2 || gainDb >= first + 5) break;
+    gainDb = Math.min(first + 5, gainDb + short * 1.3);
+  }
   let tp = truePeak(channels);
   const ceilLin = Math.pow(10, ceiling / 20);
   if (tp > ceilLin) {

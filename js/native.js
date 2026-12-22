@@ -53,8 +53,20 @@ async function loadInterstitial() {
   catch { interLoaded = false; }
 }
 
+/** 재생·녹음 중 화면이 꺼지지 않게 (앱의 웹뷰에는 웹 표준 기능이 없다) */
+export const keepAwake = on => call('KeepAwake', 'set', { on }).catch(() => {});
+
+// 뒤로 가기: 열린 창이 있으면 닫고, 첫 화면이면 앱을 내린다 (만들던 노래는 그대로)
+if (isNative) {
+  cap.addListener('App', 'backButton', e => {
+    if (e.canGoBack && history.state?.layer) history.back();
+    else call('App', 'minimizeApp').catch(() => {});
+  });
+}
+
+let adTries = 0;
 export async function initAds() {
-  if (!isNative) return;
+  if (!isNative || adsReady) return;
   try {
     // 유럽 등 동의가 필요한 지역이면 구글 동의 창을 먼저 보여준다 (UMP)
     let info = await call('AdMob', 'requestConsentInfo', {});
@@ -69,6 +81,8 @@ export async function initAds() {
     loadInterstitial();
   } catch (e) {
     console.warn('ads', e);
+    // 인터넷이 없을 때 앱을 켰어도 나중에 다시 시도
+    if (++adTries < 5) setTimeout(initAds, 60000 * adTries);
   }
 }
 

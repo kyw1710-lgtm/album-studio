@@ -1,13 +1,19 @@
 // 재생 엔진: 미리 앞서 음을 예약하는 스케줄러, 메트로놈·카운트인, 보컬 재생, 오프라인 렌더링
 import { playDrum, INSTRUMENTS, prewarm } from './instruments.js';
 import { midiToFreq } from './theory.js';
-import { buildFx, buildChannel, updateChannel, buildMaster, updateMaster } from './fx.js';
+import { buildFx, buildChannel, updateChannel, buildMaster, updateMaster, channelTrim, stereoInput } from './fx.js';
+import { VoiceBank, voiceOf } from './voices.js';
 
 export { trackGain } from './fx.js';
 export const STEPS_PER_BAR = 16;
 export const stepDur = bpm => 60 / bpm / 4;
 
-export function triggerNote(ctx, out, track, note, t, sd) {
+export function triggerNote(ctx, out, track, note, t, sd, bank = null) {
+  const voice = bank && voiceOf(track, note, sd);
+  if (voice) {
+    if (bank.play(ctx, out, voice, t, note.v ?? (track.type === 'drum' ? 0.9 : 0.8))) return;
+    if (bank.live) bank.request(voice); // 다음번부터는 만들어 둔 소리로
+  }
   if (track.type === 'drum') {
     playDrum(ctx, out, note.r, t, note.v ?? 0.9, track.kit, (note.l || 16) * sd);
   } else if (track.type === 'inst') {
@@ -72,7 +78,11 @@ function scheduleVocal(env, track, seg, t) {
   const src = env.ctx.createBufferSource();
   src.buffer = buf;
   src.connect(env.getOut(track));
-  src.start(t + (from - segStart), from - ts, to - from);
+  // 폰이 버벅여 예약이 늦었으면 늦은 만큼 건너뛰어 반주와 계속 맞게
+  const at = t + (from - segStart);
+  const late = Math.max(0, (env.now ?? at) - at);
+  if (to - from - late < 0.01) return;
+  src.start(at + late, from - ts + late, to - from - late);
   if (env.sources) env.sources.push(src);
 }
 
@@ -87,23 +97,27 @@ function scheduleStep(env, seg, step, t) {
       if (!(tr.pump > 0) || tr.type !== 'inst' || !(seg.sec.data[tr.id] || []).length) continue;
       const g = env.getOut(tr).duck;
       if (!g) continue;
-      const tt = t + swing;
+      const tt = Math.max(t + swing, env.now ?? 0);
       g.gain.setTargetAtTime(1 - Math.min(0.85, tr.pump), tt, 0.008);
       g.gain.setTargetAtTime(1, tt + 0.03, Math.max(0.03, sd * 1.1));
     }
   }
+  // 이미 지나간 박자의 음은 울리지 않는다 (늦게 시작하면 소리가 중간부터 튀어나와 "틱" 한다)
+  const late = env.now != null ? env.now - (t + swing) : 0;
+  const at = late > 0 ? env.now : t + swing;
   for (const track of song.tracks) {
     if (track.type === 'vocal') {
       if (step === 0) scheduleVocal(env, track, seg, t);
       continue;
     }
+    if (late > 0.04) continue;
     const notes = seg.sec.data[track.id];
     if (!notes || !notes.length) continue;
     let out = null;
     for (const n of notes) {
       if (n.s !== step) continue;
       out = out || env.getOut(track);
-      triggerNote(ctx, out, track, n, t + swing, sd);
+      triggerNote(ctx, out, track, n, at, sd, env.bank);
     }
   }
 }
@@ -170,6 +184,9 @@ export class Engine {
     this.stop(true);
     const song = getSong();
     prewarm(this.ctx, song);
+    if (!this.bank) { this.bank = new VoiceBank(this.ctx.sampleRate); this.bank.live = true; }
+    const opts = getOpts();
+    this.bank.warm(song, segmentsWithBars(song, opts.mode, opts.sectionId), stepDur(song.bpm));
     const bus = this.ctx.createGain();
     bus.connect(this.master.input);
     this.session = { bus, fx: buildFx(this.ctx, bus, song.bpm), channels: new Map(), sources: [] };
@@ -216,11 +233,11 @@ export class Engine {
       return;
     }
     const sd = stepDur(song.bpm);
-    if (this.nextTime < ctx.currentTime - 0.2) this.nextTime = ctx.currentTime + 0.02;
+    if (this.nextTime < ctx.currentTime - 2) this.nextTime = ctx.currentTime + 0.02;
     // 0.25초 앞까지 미리 예약: 휴대폰이 잠깐 버벅여도 소리가 끊기거나 튀지 않게
     const horizon = ctx.currentTime + 0.25;
     const env = {
-      ctx, song, sd,
+      ctx, song, sd, bank: this.bank, now: ctx.currentTime + 0.005,
       getOut: tr => this.getOut(song, tr),
       vocalSource: this.vocalSource,
       muteTrackId: this.start.muteTrackId,
@@ -285,8 +302,7 @@ export class Engine {
   async preview(song, track, note) {
     await this.ensure();
     const ctx = this.ctx;
-    const g = ctx.createGain();
-    g.gain.value = Math.max(track.volume * track.volume, 0.3);
+    const g = stereoInput(ctx, Math.max(track.volume * track.volume, 0.3) * channelTrim(track));
     const p = ctx.createStereoPanner();
     p.pan.value = track.pan || 0;
     g.connect(p).connect(this.master.input);
@@ -326,11 +342,13 @@ export async function renderSong(song, { mode = 'song', sectionId, vocalSource, 
   const seconds = steps * sd + 4;
   const ctx = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
   prewarm(ctx, song);
+  const bank = new VoiceBank(sampleRate);
+  await bank.warm(song, segs, sd);
   const master = buildMaster(ctx, song.master || {});
   const fx = buildFx(ctx, master.input, song.bpm);
   const chans = new Map();
   const env = {
-    ctx, song, sd, vocalSource,
+    ctx, song, sd, vocalSource, bank,
     getOut: tr => {
       let c = chans.get(tr.id);
       if (!c) { c = buildChannel(ctx, master.input, fx, song, tr); chans.set(tr.id, c); }

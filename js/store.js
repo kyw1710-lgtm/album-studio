@@ -131,7 +131,11 @@ class Store {
 
   load() {
     let s = null;
-    try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { s = null; }
+    const raw = localStorage.getItem(STORAGE_KEY);
+    try { s = JSON.parse(raw); } catch {
+      // 읽을 수 없는 데이터를 새 노래로 덮어쓰지 않도록 따로 남겨 둔다
+      try { localStorage.setItem(STORAGE_KEY + ':broken', raw); } catch { /* 공간 부족 */ }
+    }
     if (!s || !Array.isArray(s.songs) || !s.songs.length) {
       const song = createSong(tr('첫 번째 노래'));
       s = { songs: [song], currentId: song.id };
@@ -221,8 +225,10 @@ class Store {
     this.timer = null;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      this.saveFailed = false;
     } catch (e) {
       console.warn('저장 실패', e);
+      if (!this.saveFailed) { this.saveFailed = true; this.onSaveError?.(); }
     }
   }
 
@@ -238,7 +244,7 @@ class Store {
   addSong(song) {
     const names = new Set(this.state.songs.map(s => s.name));
     let name = tr('새 노래');
-    for (let i = 2; names.has(name); i++) name = `새 노래 ${i}`;
+    for (let i = 2; names.has(name); i++) name = tr(`새 노래 ${i}`);
     const s = song || createSong(name);
     this.state.songs.push(s);
     this.state.currentId = s.id;
