@@ -64,6 +64,30 @@ if (isNative) {
   });
 }
 
+let bannerOn = true;
+const showBanner = () => call('AdMob', 'showBanner', { adId: ADS.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: ADS.testing });
+
+// 배너 폭은 띄울 때 정해지므로, 화면을 돌리면(가로 ↔ 세로) 새 폭으로 다시 띄운다. 안 그러면 광고가 잘린다
+function watchWidth() {
+  let shown = window.innerWidth, timer = 0;
+  const check = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      if (window.innerWidth === shown || !bannerOn) return;
+      shown = window.innerWidth;
+      try {
+        await call('AdMob', 'removeBanner', {});
+        setAdHeight(0);
+        await showBanner();
+      } catch (e) { console.warn('banner', e); }
+      check(); // 그사이 또 돌렸으면 한 번 더
+    }, 500);
+  };
+  window.addEventListener('resize', check);
+  recheckBanner = check;
+}
+let recheckBanner = null;
+
 let adTries = 0;
 export async function initAds() {
   if (!isNative || adsReady) return;
@@ -77,7 +101,8 @@ export async function initAds() {
     adsReady = true;
     cap.addListener('AdMob', 'bannerAdSizeChanged', s => setAdHeight(s.height));
     cap.addListener('AdMob', 'interstitialAdDismissed', () => { interLoaded = false; loadInterstitial(); });
-    await call('AdMob', 'showBanner', { adId: ADS.banner, adSize: 'ADAPTIVE_BANNER', position: 'BOTTOM_CENTER', margin: 0, isTesting: ADS.testing });
+    await showBanner();
+    watchWidth();
     loadInterstitial();
   } catch (e) {
     console.warn('ads', e);
@@ -96,7 +121,9 @@ export async function maybeInterstitial() {
 /** 녹음처럼 화면을 넓게 써야 할 때 배너 숨기기 */
 export function bannerVisible(on) {
   if (!adsReady) return;
+  bannerOn = on;
   call('AdMob', on ? 'resumeBanner' : 'hideBanner', {}).catch(() => {});
+  if (on) recheckBanner?.(); // 숨긴 사이에 화면을 돌렸을 수 있다
   if (!on) setAdHeight(0);
 }
 

@@ -3,5 +3,7 @@
   "appName": "Album Studio",
   "webDir": "www",
   "android": { "allowMixedContent": false },
-  "plugins": {}
+  "plugins": {
+    "SystemBars": { "style": "DARK" }
+  }
 }
