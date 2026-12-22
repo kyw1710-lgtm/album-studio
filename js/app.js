@@ -8,6 +8,7 @@ import { expandLoop, classifyTracks, keyChange, sectionKind } from './expand.js'
 import { structureFor, structureBars } from './genres.js';
 import { EXAMPLES, buildExample } from './examples.js';
 import { MOODS, composeSong, recomposeSection } from './composer.js';
+import { layerMelody, refreshLayers, hasLayers, MELODY_SOUNDS, LAYERS, soundFor } from './layers.js';
 import { measureMix, applyMix } from './automix.js';
 import { encodeWav, decodeWav } from './wav.js';
 import { h, icon, openSheet, field, toast } from './dom.js';
@@ -488,6 +489,7 @@ function openArrangeSheet(prefId) {
           applyGenreFeel(x, o.style, { tempo: o.setBpm, master: o.master });
           summary = arrangeSong(x, { ...o, variant, melodyId: id, sectionId: sec.id, parts: { ...o.parts } });
           x.arrangeStyle = o.style;
+          refreshLayers(x); // 코드가 바뀌었을 수 있으니 멜로디 화음도 다시 맞춘다
           x.arrangeVariant = variant;
         });
       } catch (err) {
@@ -597,18 +599,19 @@ function applyGenreFeel(x, g, { tempo, master }) {
   if (master && G.master) x.master = { ...x.master, bass: 0, treble: 0, ...G.master };
 }
 // ───────── 자동 작곡 ─────────
-const composeOpts = { genre: 'kpop', mood: 'auto', length: 'full' };
+const composeOpts = { genre: 'kpop', mood: 'auto', length: 'full', sound: 'auto' };
+const layerOpts = { sound: 'auto', layers: { harm: true, dbl: true, adlib: true, riff: true }, seed: 0 };
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
 // 트랙 크기를 재서 볼륨 균형을 맞춘다. 재는 동안 곡이 바뀌었으면 적용하지 않는다
-async function autoMix() {
+async function autoMix({ history = true } = {}) {
   const s = song();
   const at = s.updatedAt;
   await vocals.ensureSong(s);
   const vol = await measureMix(s, { vocalSource: (t, k) => vocals.bufferFor(t, k) });
   if (!vol.size) throw new Error('소리가 나는 트랙이 두 개 이상 있어야 균형을 맞출 수 있어요');
   if (song().id !== s.id || song().updatedAt !== at) throw new Error('재는 동안 곡이 바뀌어서 그만뒀어요. 다시 눌러 주세요');
-  store.update(x => applyMix(x, vol));
+  store.update(x => applyMix(x, vol), { history });
   engine.syncMix(song());
 }
 
@@ -638,7 +641,7 @@ function openComposeSheet() {
       stopPlayback();
       if (replace) {
         store.update(x => {
-          for (const k of ['tracks', 'sections', 'arrangement', 'bpm', 'key', 'scale', 'swing', 'master', 'auto', 'arrangeStyle', 'arrangeVariant']) x[k] = n[k];
+          for (const k of ['tracks', 'sections', 'arrangement', 'bpm', 'key', 'scale', 'swing', 'master', 'auto', 'melody', 'arrangeStyle', 'arrangeVariant']) x[k] = n[k];
         }, { render: false });
       } else store.addSong(n);
       ui.sectionId = song().sections.find(x => sectionKind(x.name) === 'chorus')?.id;
@@ -654,6 +657,9 @@ function openComposeSheet() {
       }, h('b', {}, g.name), h('small', {}, g.desc))))),
       field('분위기', h('div', { class: 'chips wrap' }, MOODS.map(m => h('button', {
         class: 'toggle' + (o.mood === m.id ? ' on' : ''), onclick: () => { o.mood = m.id; api.refresh(); },
+      }, m.name)))),
+      field('멜로디 소리', h('div', { class: 'chips wrap' }, MELODY_SOUNDS.map(m => h('button', {
+        class: 'toggle' + (o.sound === m.id ? ' on' : ''), onclick: () => { o.sound = m.id; api.refresh(); },
       }, m.name)))),
       field('곡 길이', h('div', { class: 'seg wide' }, [['full', '전체 곡'], ['short', '짧게 (1분~1분 40초)']].map(([v, l]) =>
         h('button', { class: o.length === v ? 'on' : '', onclick: () => { o.length = v; api.refresh(); } }, l)))),
@@ -672,6 +678,52 @@ function openComposeSheet() {
       }, `🎲 '${sec.name}' 멜로디 새로 만들기`),
       h('p', { class: 'sub' }, '이 구간의 코드에 맞춰 멜로디만 바꿔요. 드럼과 반주는 그대로예요.'),
     ].filter(Boolean));
+  });
+}
+
+// ───────── 멜로디 강화 ─────────
+function openMelodySheet() {
+  openSheet('멜로디 강화', (body, api) => {
+    const s = song();
+    const mel = pickMelody(s);
+    if (!mel) {
+      body.append(
+        h('p', { class: 'sub' }, '이 곡에는 아직 멜로디가 없어요. 자동 작곡으로 만들거나, 멜로디 트랙에 음을 찍은 뒤 다시 눌러 주세요.'),
+        h('button', { class: 'btn primary block', onclick: async () => { await api.close(); openComposeSheet(); } }, '🎼 자동 작곡'));
+      return;
+    }
+    const o = layerOpts;
+    const S = soundFor(o.sound, s.arrangeStyle);
+    const nm = id => INSTRUMENTS[id].name;
+    const had = hasLayers(s);
+    body.append(...[
+      h('p', { class: 'sub' }, `'${mel.name}'에 어울리는 소리를 고르고 여러 겹으로 쌓아요. 멜로디 음은 바뀌지 않아요.`),
+      field('소리', h('div', { class: 'grid2' }, MELODY_SOUNDS.map(m => {
+        const x = soundFor(m.id, s.arrangeStyle);
+        return h('button', { class: 'tile' + (o.sound === m.id ? ' on' : ''), onclick: () => { o.sound = m.id; api.refresh(); } },
+          h('b', {}, m.name), h('small', {}, `${nm(x.main)} + ${nm(x.dbl)} + ${nm(x.harm)}`));
+      }))),
+      field('겹치기', h('div', {}, Object.entries(LAYERS).map(([k, L]) => h('button', {
+        class: 'tile block' + (o.layers[k] ? ' on' : ''), onclick: () => { o.layers[k] = !o.layers[k]; api.refresh(); },
+      }, h('b', {}, (o.layers[k] ? '✓ ' : '　') + L.label), h('small', {}, L.desc))))),
+      h('button', {
+        class: 'btn primary block', style: 'margin-top:12px',
+        onclick: async e => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '쌓고 소리 맞추는 중...';
+          stopPlayback();
+          try {
+            store.update(x => { layerMelody(x, { sound: o.sound, layers: o.layers, setMain: true, seed: newSeed() }); });
+          } catch (err) { toast(err.message); api.refresh(); return; }
+          await autoMix({ history: false }).catch(() => {}); // 크기를 못 맞춰도 겹은 남긴다
+          await api.close();
+          engine.syncMix(song());
+          toast(`멜로디를 '${nm(S.main)}' 소리로 바꾸고 겹쳤어요. ↶ 로 되돌릴 수 있어요`);
+        },
+      }, had ? '🎲 다르게 다시 쌓기' : '🎤 멜로디 강화하기'),
+      h('p', { class: 'sub' }, '코러스, 마지막 코러스처럼 이름이 붙은 구간에 맞춰 넣어요. 구간이 하나뿐인 루프는 코러스처럼 쌓아요. 볼륨 균형도 다시 맞춰요.'),
+    ]);
   });
 }
 
@@ -1152,6 +1204,7 @@ function init() {
   $('#arr-strip').addEventListener('click', openArrangementSheet);
   $('#btn-arrange').addEventListener('click', () => openArrangeSheet());
   $('#btn-compose').addEventListener('click', () => openComposeSheet());
+  $('#btn-melody').addEventListener('click', () => openMelodySheet());
   document.querySelectorAll('#play-mode button').forEach(b => b.addEventListener('click', () => {
     ui.playMode = b.dataset.mode;
     renderMain();

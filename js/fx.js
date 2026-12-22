@@ -81,7 +81,7 @@ export function trackGain(song, track) {
 
 // 채널은 항상 스테레오로 고정한다. 자동으로 두면 모노 소리(킥)가 울리는 동안 스테레오 소리(클랩)가
 // 겹칠 때마다 크기가 3dB씩 튀어 "틱" 소리가 난다. 모노 소리의 원래 크기는 trim으로 맞춘다.
-const STEREO_INST = new Set(['piano', 'lead', 'pad', 'strings', 'supersaw']);
+const STEREO_INST = new Set(['piano', 'lead', 'pad', 'strings', 'supersaw', 'choir', 'airlead', 'hyperlead', 'brass']);
 export function channelTrim(track) {
   if (track.type === 'drum') return track.kit === 'kpop' ? 0.8 : Math.SQRT1_2;
   return track.type === 'inst' && STEREO_INST.has(track.instrument) ? 1 : Math.SQRT1_2;

@@ -3,10 +3,11 @@
 // 후보를 여러 개 만들어 부르기 좋고 귀에 남는 것을 고른다. 같은 씨앗 번호면 언제나 같은 곡이 나온다.
 import { tr } from './i18n.js';
 import { createSong, makeTrack, uid } from './store.js';
-import { chordForDegree, diatonicSteps, guessChords, mod12 } from './theory.js';
-import { GENRES, structureFor } from './genres.js';
+import { chordForDegree, diatonicSteps, mod12 } from './theory.js';
+import { GENRES, drumPattern, structureFor } from './genres.js';
 import { sectionKind, vary, keyChange } from './expand.js';
 import { arrangeSong, pickMelody } from './arranger.js';
+import { layerMelody, refreshLayers, sectionChords, soundFor } from './layers.js';
 import { rng } from './variation.js';
 
 export const MOODS = [
@@ -58,7 +59,7 @@ const RHYTHM = {
   bridge: ['0.6 6.2 8.6', '0.4 4.4 8.8', '0.8 8.4 12.4', '4.4 8.6'],
   hold: ['0.10', '0.2 2.10', '0.4 4.8'],
 };
-const FEEL = { ballad: 'slow', acoustic: 'slow', hiphop: 'trap', kpop_trap: 'trap', pop: 'pop' };
+const FEEL = { ballad: 'slow', acoustic: 'slow', hiphop: 'trap', kpop_trap: 'trap', pop: 'pop', kpop_dnb: 'slow', kpop_retro: 'pop', kpop_y2k: 'trap' };
 const feelOf = g => FEEL[g] || 'dance';
 const parse = str => str.split(' ').map(x => x.split('.').map(Number));
 
@@ -242,11 +243,11 @@ export function autoTitle(seed, taken = new Set()) {
 }
 
 /** 새 곡을 통째로 짓는다. 돌려주는 값은 저장 전의 노래 객체 */
-export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', seed }) {
+export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', sound = 'auto', layers = { harm: true, dbl: true, adlib: true, riff: true }, seed }) {
   const rand = rng(seed);
   const G = GENRES[genre];
   const M = MOODS.find(m => m.id === mood) || MOODS[0];
-  const scale = M.scale || (rand() < ({ hiphop: 0.75, kpop_trap: 0.9, edm: 0.6, kpop: 0.55 }[genre] ?? 0.35) ? 'minor' : 'major');
+  const scale = M.scale || (rand() < ({ hiphop: 0.75, kpop_trap: 0.9, edm: 0.6, kpop: 0.55, kpop_house: 0.6, kpop_dnb: 0.4, kpop_afro: 0.5, kpop_retro: 0.55, kpop_y2k: 0.5 }[genre] ?? 0.35) ? 'minor' : 'major');
   const s = createSong(autoTitle(seed));
   s.key = Math.floor(rand() * 12);
   s.scale = scale;
@@ -254,7 +255,7 @@ export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', se
   s.swing = G.swing || 0;
   s.master = { ...s.master, ...(G.master || {}) };
   s.meta.genre = '';
-  s.auto = { genre, mood, length, seed };
+  s.auto = { genre, mood, length, sound, seed };
 
   const P = PROGS[scale];
   const chorusProg = M.first && rand() < 0.6 ? M.first : pickOf(rand, P.chorus);
@@ -271,7 +272,7 @@ export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', se
   const drums = makeTrack('drum', null, []);
   drums.role = 'drums';
   s.tracks.push(drums);
-  const mel = makeTrack('inst', { slow: 'piano', trap: 'pluck', pop: 'lead', dance: 'lead' }[feelOf(genre)], s.tracks);
+  const mel = makeTrack('inst', soundFor(sound, genre).main, s.tracks);
   Object.assign(mel, { role: 'melody', name: tr('멜로디 (자동)'), volume: 0.74, reverb: 0.2, delay: 0.1 });
   s.tracks.push(mel);
 
@@ -298,7 +299,7 @@ export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', se
   const by = k => s.sections.filter(x => x.kind === k);
   const chorus = by('chorus')[0];
   const hook = chorus.data[mel.id] = melFor('chorus', chorus.bars, chorus.chords);
-  for (const x of by('final')) x.data[mel.id] = vary('final', 'melody', hook.map(n => ({ ...n })), x.bars, { finalLift: true });
+  for (const x of by('final')) x.data[mel.id] = hook.map(n => ({ ...n }));
   for (const x of by('pre')) x.data[mel.id] = melFor('pre', x.bars, x.chords);
   for (const x of by('bridge')) x.data[mel.id] = melFor('bridge', x.bars, x.chords);
   const [v1, v2] = by('verse');
@@ -324,7 +325,14 @@ export function composeSong({ genre = 'kpop', mood = 'auto', length = 'full', se
   s.arrangeStyle = genre;
   s.arrangeVariant = variant;
 
-  if (!s.tracks.some(t => t.role === 'arp')) {
+  // 요즘 K팝처럼 2절에서 비트가 하프타임으로 바뀌기도 한다 (끝 필인은 그대로)
+  if (v2 && ST === structureFor('kpop') && genre !== 'kpop_trap' && rand() < 0.4) {
+    const cut = (v2.bars - 1) * 16;
+    v2.data[drums.id] = drumPattern(GENRES.kpop_trap.drums.verse, v2.bars).filter(n => n.s < cut).concat(v2.data[drums.id].filter(n => n.s >= cut));
+  }
+  layerMelody(s, { sound, layers, seed });
+
+  if (!layers.adlib && !s.tracks.some(t => t.role === 'arp')) {
     const c = makeTrack('inst', feelOf(genre) === 'slow' ? 'epiano' : 'bell', s.tracks);
     Object.assign(c, { role: 'counter', name: tr('응답 멜로디 (자동)'), volume: 0.45, pan: 0.35, reverb: 0.35, delay: 0.2 });
     s.tracks.push(c);
@@ -342,25 +350,21 @@ export function recomposeSection(song, secId, seed) {
   let mel = pickMelody(song, sec) || pickMelody(song) || song.tracks.find(t => t.role === 'melody');
   const key = mod12(song.key + (sec.keyShift || 0));
   const scale = song.scale === 'chromatic' ? 'major' : song.scale;
-  let chords = sec.chords?.length ? sec.chords : null;
-  if (!chords) {
-    // 반주에서 근음을 읽어 스케일에 맞는 화음으로
-    const g = guessChords(sec, song.tracks, mel?.id);
-    const deg = Array.from({ length: 7 }, (_, i) => chordForDegree(key, scale, i + 1));
-    chords = g.map(c => { const d = deg.find(x => x.rootPc === c.rootPc); return d ? { ...c, ints: d.ints } : c; });
-  }
+  let chords = sectionChords(song, sec, mel?.id);
   if (!chords.length) {
     const minor = diatonicSteps(scale)[2] === 3;
     chords = progression(pickOf(rand, PROGS[minor ? 'minor' : 'major'].chorus), sec.bars, key, minor ? 'minor' : 'major');
     sec.chords = chords;
   }
   if (!mel) {
-    mel = makeTrack('inst', 'lead', song.tracks);
+    mel = makeTrack('inst', soundFor('auto', song.arrangeStyle).main, song.tracks);
     Object.assign(mel, { role: 'melody', name: tr('멜로디 (자동)'), volume: 0.74, reverb: 0.2, delay: 0.1 });
     song.tracks.push(mel);
   }
   const kind = sectionKind(sec.name);
   const notes = composeMelody({ kind, bars: sec.bars, chords, key, scale, genre: song.arrangeStyle || song.auto?.genre || 'pop', rand });
-  sec.data[mel.id] = kind === 'final' ? vary('final', 'melody', notes, sec.bars, { finalLift: true }) : notes;
+  const layered = song.melody && song.tracks.some(t => t.role === 'mdouble');
+  sec.data[mel.id] = kind === 'final' && !layered ? vary('final', 'melody', notes, sec.bars, { finalLift: true }) : notes;
+  refreshLayers(song, sec.id);
   return mel.id;
 }

@@ -271,7 +271,9 @@ input[type=range] { width: 100%; accent-color: var(--c, var(--accent)); height: 
 .track-label { align-items: center; }
 .arrange-btn { background: linear-gradient(135deg, #8b5cf6, #22d3ee); color: #fff; font-weight: 800; font-size: 13px; padding: 8px 12px; border-radius: 10px; }
 
-.auto-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.track-label { flex-wrap: wrap; gap: 6px; }
+.auto-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
+.auto-btns .arrange-btn { padding: 10px 4px; white-space: nowrap; }
 
 /* 피아노롤 추가 */
 .roll-head span.chord { color: var(--accent-2); font-weight: 800; white-space: nowrap; overflow: visible; z-index: 1; }

@@ -5,7 +5,7 @@ import { lufs } from './dsp.js';
 import { classifyTracks, sectionKind } from './expand.js';
 
 // 노래(보컬·멜로디)를 0으로 봤을 때 각 역할의 크기 (LUFS 차이)
-const LEVEL = { vocal: 0, melody: -1.5, drums: -1, bass: -5, harmony: -7, arp: -9, counter: -10, pad: -11 };
+const LEVEL = { vocal: 0, melody: -1.5, drums: -1, bass: -5, harmony: -7, arp: -9, counter: -10, pad: -11, mharm: -7, mdouble: -8, madlib: -7, mriff: -2.5 };
 const SR = 22050;
 
 function rolesOf(song) {
@@ -14,7 +14,7 @@ function rolesOf(song) {
   const m = classifyTracks(song, all);
   for (const t of song.tracks) {
     if (t.type === 'vocal') m.set(t.id, 'vocal');
-    else if (t.role === 'counter') m.set(t.id, 'counter');
+    else if (t.role in LEVEL) m.set(t.id, t.role);
   }
   return m;
 }
@@ -51,7 +51,8 @@ export async function measureMix(song, { vocalSource, onProgress } = {}) {
   let shift = 10 * Math.log10(pow(x => x.l) / pow(x => x.want));
   const vol = (x, sh) => x.t.volume * 10 ** ((x.want + sh - x.l) / 40); // 실제 크기는 볼륨의 제곱
   const top = Math.max(...found.map(x => vol(x, shift)));
-  if (top > 1) shift -= 40 * Math.log10(top);
+  // 원래 작은 소리 하나 때문에 곡 전체가 작아지지 않게 1.5dB까지만 내리고, 그 트랙은 최대로 둔다
+  if (top > 1) shift -= Math.min(1.5, 40 * Math.log10(top));
   for (const x of found) out.set(x.t.id, Math.round(Math.max(0.08, Math.min(1, vol(x, shift))) * 100) / 100);
   onProgress?.(1);
   return out;

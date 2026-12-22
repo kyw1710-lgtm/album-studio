@@ -718,5 +718,162 @@ Object.assign(INSTRUMENTS, {
   },
 });
 
-export const INSTRUMENT_ORDER = ['bass', 'sub808', 'synthbass', 'piano', 'epiano', 'guitar', 'organ', 'pad', 'strings', 'supersaw', 'lead', 'pluck', 'vox', 'bell'];
-export const BASS_INSTRUMENTS = new Set(['bass', 'sub808', 'synthbass']);
+// ───────────── 멜로디 소리 ─────────────
+// 늦게 시작하는 비브라토 (사람이 부르거나 부는 악기처럼)
+function vibrato(ctx, t, stopAt, rate, cents, delay, targets) {
+  const lfo = osc(ctx, 'sine', rate, t, stopAt);
+  const d = ctx.createGain();
+  d.gain.setValueAtTime(0, t);
+  d.gain.setValueAtTime(0, t + delay);
+  d.gain.linearRampToValueAtTime(cents, t + delay + 0.35);
+  lfo.connect(d);
+  for (const o of targets) d.connect(o.detune);
+}
+// 톱니파를 모음 공명에 통과시켜 "아 → 오"로 움직이는 목소리를 만든다
+function voice(ctx, t, f, dur, stopAt, dest, det = 0) {
+  const src = osc(ctx, 'sawtooth', f, t, stopAt, det);
+  src.frequency.setValueAtTime(f * 0.955, t);
+  src.frequency.exponentialRampToValueAtTime(f, t + 0.06);
+  const a = VOWELS[Math.round(f * 3) % 4], b = VOWELS[(Math.round(f * 3) + 1) % 4];
+  a.forEach((ff, i) => {
+    const bp = filter(ctx, 'bandpass', ff * 1.1, 5 + i * 2);
+    bp.frequency.setValueAtTime(ff * 1.1, t);
+    bp.frequency.linearRampToValueAtTime((ff + (b[i] - ff) * 0.6) * 1.1, t + Math.max(0.15, dur * 0.8));
+    src.connect(bp).connect(gain(ctx, [2.6, 2, 1.3][i])).connect(dest);
+  });
+  // 기본음을 받쳐 얇아지지 않게
+  const body = osc(ctx, 'triangle', f, t, stopAt, det);
+  body.frequency.setValueAtTime(f * 0.955, t);
+  body.frequency.exponentialRampToValueAtTime(f, t + 0.06);
+  body.connect(gain(ctx, 0.45)).connect(dest);
+  return [src, body];
+}
+Object.assign(INSTRUMENTS, {
+  voxlead: {
+    name: '보컬 리드', desc: '"아~ 오~" 노래하듯 이어지는 목소리 멜로디', center: 67,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.27, a: 0.025, d: 0.2, s: 0.82, r: 0.14 });
+      vibrato(ctx, t, stopAt, 5.6, 22, 0.28, voice(ctx, t, f, dur, stopAt, g));
+      noise(ctx, t, Math.min(dur, 0.12)).connect(filter(ctx, 'bandpass', 4500, 0.8)).connect(perc(ctx, t, v * 0.05, 0.09, 0.01)).connect(out);
+      g.connect(out);
+    },
+  },
+  choir: {
+    name: '합창', desc: '여러 명이 겹쳐 부르는 넓은 화음', center: 64,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.12, a: 0.06, d: 0.3, s: 0.88, r: 0.3 });
+      for (const [det, pan] of [[-12, -0.7], [3, 0], [13, 0.7]]) {
+        const p = panner(ctx, pan);
+        p.connect(g);
+        vibrato(ctx, t, stopAt, 5 + det * 0.03, 12, 0.3, voice(ctx, t, f, dur, stopAt, p, det));
+      }
+      g.connect(out);
+    },
+  },
+  airlead: {
+    name: '에어 리드', desc: '숨결이 섞인 부드럽고 몽환적인 리드', center: 72,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.24, a: 0.03, d: 0.3, s: 0.8, r: 0.3 });
+      const lp = filter(ctx, 'lowpass', Math.min(f * 6, 9000), 0.6);
+      const os = [[-7, -0.5], [7, 0.5]].map(([det, pan]) => { const o = osc(ctx, 'triangle', f, t, stopAt, det); o.connect(panner(ctx, pan)).connect(lp); return o; });
+      const s = osc(ctx, 'sawtooth', f, t, stopAt);
+      s.connect(gain(ctx, 0.22)).connect(lp);
+      vibrato(ctx, t, stopAt, 5, 10, 0.35, [...os, s]);
+      noise(ctx, t, dur + 0.2).connect(filter(ctx, 'bandpass', Math.min(f * 4, 9000), 1.5)).connect(gain(ctx, 0.12)).connect(lp);
+      lp.connect(g).connect(out);
+    },
+  },
+  hyperlead: {
+    name: '하이퍼 리드', desc: '밝고 날카로운 Y2K·하이퍼팝 리드', center: 72,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.13, a: 0.003, d: 0.15, s: 0.75, r: 0.08 });
+      const lp = filter(ctx, 'lowpass', 9000, 2);
+      lp.frequency.setValueAtTime(9000, t);
+      lp.frequency.exponentialRampToValueAtTime(4200, t + 0.2);
+      for (const [type, det, pan] of [['square', -12, -0.5], ['sawtooth', 0, 0], ['square', 12, 0.5]]) {
+        const o = osc(ctx, type, f, t, stopAt, det);
+        // 음을 아래에서 빠르게 끌어올려 톡 쏘는 느낌
+        o.frequency.setValueAtTime(f * 0.84, t);
+        o.frequency.exponentialRampToValueAtTime(f, t + 0.03);
+        o.connect(panner(ctx, pan)).connect(lp);
+      }
+      lp.connect(g).connect(out);
+    },
+  },
+  glass: {
+    name: '글래스 키', desc: '유리처럼 맑은 디지털 건반', center: 72,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.27, a: 0.002, d: 0.9, s: 0.12, r: 0.5 });
+      for (const [ratio, idx, amp, dec] of [[2, 1.6, 1, 0.5], [7, 0.9, 0.35, 0.12]]) {
+        const car = osc(ctx, 'sine', f, t, stopAt), mod = osc(ctx, 'sine', f * ratio, t, stopAt), mg = ctx.createGain();
+        mg.gain.setValueAtTime(f * idx, t);
+        mg.gain.exponentialRampToValueAtTime(f * 0.03, t + dec);
+        mod.connect(mg).connect(car.frequency);
+        car.connect(gain(ctx, amp)).connect(g);
+      }
+      g.connect(out);
+    },
+  },
+  flute: {
+    name: '플루트', desc: '트랩·걸크러시에 어울리는 피리 소리', center: 74,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.3, a: 0.04, d: 0.15, s: 0.85, r: 0.12 });
+      const os = [[1, 1], [2, 0.32], [3, 0.12], [4, 0.04]].map(([m, a]) => { const o = osc(ctx, 'sine', f * m, t, stopAt); o.connect(gain(ctx, a)).connect(g); return o; });
+      vibrato(ctx, t, stopAt, 5.2, 16, 0.2, os);
+      noise(ctx, t, dur + 0.1).connect(filter(ctx, 'bandpass', Math.min(f * 2, 8000), 2)).connect(gain(ctx, 0.12)).connect(g);
+      noise(ctx, t, 0.06).connect(filter(ctx, 'bandpass', 3500, 1)).connect(perc(ctx, t, v * 0.07, 0.05, 0.004)).connect(out);
+      g.connect(out);
+    },
+  },
+  brass: {
+    name: '브라스', desc: '빵빵 찌르는 신스 브라스', center: 65,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.17, a: 0.015, d: 0.2, s: 0.75, r: 0.12 });
+      const lp = filter(ctx, 'lowpass', 900, 1.5);
+      lp.frequency.setValueAtTime(Math.max(500, f), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.min(f * 9, 9000), t + 0.05);
+      lp.frequency.exponentialRampToValueAtTime(Math.min(f * 4.5, 6000), t + 0.35);
+      for (const [det, pan] of [[-10, -0.5], [0, 0], [10, 0.5]]) osc(ctx, 'sawtooth', f, t, stopAt, det).connect(panner(ctx, pan)).connect(lp);
+      lp.connect(g).connect(out);
+    },
+  },
+  mallet: {
+    name: '말렛', desc: '마림바처럼 또르르 구르는 나무 소리', center: 72,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.42, a: 0.002, d: 0.45, s: 0, r: 0.2 });
+      osc(ctx, 'sine', f, t, stopAt).connect(g);
+      osc(ctx, 'sine', f * 4, t, stopAt).connect(perc(ctx, t, 0.35, 0.09, 0.001)).connect(g);
+      osc(ctx, 'sine', f * 10, t, stopAt).connect(perc(ctx, t, 0.12, 0.03, 0.001)).connect(g);
+      g.connect(out);
+    },
+  },
+  reese: {
+    name: '리스 베이스', desc: '드럼앤베이스의 꿈틀대는 저음', center: 38,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.3, a: 0.01, d: 0.2, s: 0.9, r: 0.08 });
+      const lp = filter(ctx, 'lowpass', 700, 1.5);
+      lp.frequency.setValueAtTime(420, t);
+      lp.frequency.linearRampToValueAtTime(900, t + Math.max(0.2, dur * 0.6));
+      for (const det of [-14, 14]) osc(ctx, 'sawtooth', f, t, stopAt, det).connect(gain(ctx, 0.6)).connect(lp);
+      osc(ctx, 'sine', f, t, stopAt).connect(gain(ctx, 0.9)).connect(g); // 저음은 흔들리지 않게 따로
+      lp.connect(g).connect(out);
+    },
+  },
+  logdrum: {
+    name: '로그 드럼 베이스', desc: '아프로·아마피아노의 둥글게 튕기는 저음', center: 40,
+    play(ctx, out, t, f, dur, v) {
+      const { g, stopAt } = adsr(ctx, t, dur, { peak: v * 0.55, a: 0.003, d: 0.35, s: 0.3, r: 0.1 });
+      const o = osc(ctx, 'sine', f * 2.2, t, stopAt);
+      o.frequency.setValueAtTime(f * 2.2, t);
+      o.frequency.exponentialRampToValueAtTime(f, t + 0.045);
+      const sh = ctx.createWaveShaper();
+      sh.curve = driveCurve();
+      o.connect(sh).connect(g);
+      osc(ctx, 'triangle', f * 2, t, stopAt).connect(perc(ctx, t, 0.4, 0.12, 0.002)).connect(g);
+      g.connect(out);
+    },
+  },
+});
+
+export const INSTRUMENT_ORDER = ['voxlead', 'hyperlead', 'airlead', 'lead', 'flute', 'brass', 'pluck', 'glass', 'mallet', 'bell', 'vox', 'choir', 'piano', 'epiano', 'guitar', 'organ', 'pad', 'strings', 'supersaw', 'bass', 'sub808', 'synthbass', 'reese', 'logdrum'];
+export const BASS_INSTRUMENTS = new Set(['bass', 'sub808', 'synthbass', 'reese', 'logdrum']);

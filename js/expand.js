@@ -32,6 +32,7 @@ export function classifyTracks(song, src) {
     else if (t.type !== 'inst') continue;
     else if (t.role === 'chords') roles.set(t.id, 'harmony');
     else if (t.role === 'arp') roles.set(t.id, 'arp');
+    else if (['counter', 'mharm', 'mdouble', 'madlib', 'mriff'].includes(t.role)) roles.set(t.id, 'layer');
     else if (t.role === 'pad' || t.instrument === 'pad' || t.instrument === 'strings') roles.set(t.id, 'pad');
     else if (t.role === 'bass' || BASS_INSTRUMENTS.has(t.instrument)) roles.set(t.id, 'bass');
     else if (t.role === 'melody') roles.set(t.id, 'melody');
@@ -249,6 +250,7 @@ export function vary(kind, role, notes, bars, o) {
     if (kind === 'post' || kind === 'break') return DRUM[kind](notes, bars, o);
     return (DRUM[kind] || DRUM.plain)(notes, bars, o);
   }
+  if (role === 'layer') return kind === 'chorus' || kind === 'final' ? notes : []; // 멜로디 겹은 코러스에서만
   const softGenre = (o.G || GENRES[o.genre])?.build === 'soft';
   const hook = (o.G || GENRES[o.genre])?.introHook;
   switch (kind) {

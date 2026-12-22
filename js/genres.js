@@ -80,6 +80,67 @@ export const GENRES = {
       chorus: { kick: [[0, 1], [3, 0.7], [10, 0.9], [11, 0.6]], snare: [[8, 1]], clap: [[8, 0.6]], chh: alt16(0.7, 0.4), ohh: [[14, 0.4]] },
     },
   },
+  // sig: 다시 편곡해도 지켜야 하는 그 장르만의 베이스·화음
+  kpop_house: {
+    name: 'K팝 하우스', desc: '피아노 스탭 + 네 박 킥 + 엇박 오픈햇, 세련된 클럽 느낌', bpm: 124,
+    chord: { inst: 'piano', style: 'synco' }, pad: 'pad', arp: { inst: 'vox', style: 'chop' },
+    bass: { inst: 'synthbass', style: 'octave' }, kit: 'kpop', build: 'edm', pump: 0.45, color: '7',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    sig: { bass: [['synthbass', 'octave'], ['synthbass', 'offbeat'], ['bass', 'groove']], chord: [['piano', 'synco'], ['organ', 'offbeat'], ['piano', 'offbeat']] },
+    drums: {
+      light: { kick: every(4, 0.7), chh: every(4, 0.4, 2) },
+      verse: { kick: every(4, 0.95), rim: [[4, 0.5], [12, 0.5], [7, 0.35]], chh: every(4, 0.5, 2) },
+      chorus: { kick: every(4, 1), clap: [[4, 0.9], [12, 0.9]], ohh: every(4, 0.5, 2), chh: alt16(0.45, 0.25), rim: [[3, 0.4], [10, 0.4]] },
+    },
+  },
+  kpop_dnb: {
+    name: 'K팝 드럼앤베이스', desc: '빠른 브레이크비트 + 꿈틀대는 베이스 + 잔잔한 코드', bpm: 172,
+    chord: { inst: 'epiano', style: 'hold' }, pad: 'pad', arp: { inst: 'glass', style: 'arp' },
+    bass: { inst: 'reese', style: 'hold' }, kit: 'kpop', build: 'roll', pump: 0.2, color: '7',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    sig: { bass: [['reese', 'hold'], ['sub808', 'hold'], ['reese', 'synco']], chord: [['epiano', 'hold'], ['glass', 'hold'], ['pad', 'hold']] },
+    drums: {
+      light: { chh: every(2, 0.4), rim: [[4, 0.45], [12, 0.45]] },
+      verse: { kick: [[0, 1], [10, 0.9]], rim: [[4, 0.8], [12, 0.8]], chh: every(2, 0.5) },
+      chorus: { kick: [[0, 1], [10, 0.95]], snare: [[4, 1], [12, 1], [7, 0.3], [9, 0.3], [15, 0.3]], chh: every(2, 0.6), ohh: [[14, 0.3]] },
+    },
+  },
+  kpop_afro: {
+    name: 'K팝 아프로', desc: '아프로비츠 리듬 + 로그 드럼 베이스 + 말렛, 느긋한 그루브', bpm: 108, swing: 15,
+    chord: { inst: 'epiano', style: 'synco' }, pad: 'pad', arp: { inst: 'mallet', style: 'chop' },
+    bass: { inst: 'logdrum', style: 'synco' }, kit: 'kpop', build: 'roll', pump: 0.2, color: '7',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    sig: { bass: [['logdrum', 'synco'], ['logdrum', 'groove'], ['sub808', 'synco']], chord: [['epiano', 'synco'], ['guitar', 'synco'], ['mallet', 'synco']] },
+    drums: {
+      light: { rim: [[3, 0.5], [6, 0.5], [10, 0.45]], chh: every(4, 0.4, 2) },
+      verse: { kick: [[0, 0.95], [8, 0.8]], rim: [[3, 0.65], [6, 0.65], [11, 0.6], [14, 0.55]], chh: every(2, 0.4) },
+      chorus: { kick: [[0, 1], [4, 0.6], [8, 0.95], [12, 0.6]], snare: [[12, 0.75]], rim: [[3, 0.75], [6, 0.75], [10, 0.6], [15, 0.4]], chh: alt16(0.5, 0.3), ohh: [[14, 0.35]] },
+    },
+  },
+  kpop_retro: {
+    name: 'K팝 레트로 신스', desc: '80년대 신스팝 + 달리는 8분 베이스 + 신스 브라스', bpm: 116,
+    chord: { inst: 'brass', style: 'synco' }, pad: 'supersaw', arp: { inst: 'pluck', style: 'arp16' },
+    bass: { inst: 'synthbass', style: 'eighth' }, kit: 'basic', build: 'roll', pump: 0.3, color: 'add9',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    sig: { bass: [['synthbass', 'eighth'], ['synthbass', 'octave']], chord: [['brass', 'synco'], ['supersaw', 'synco'], ['glass', 'eighth']] },
+    drums: {
+      light: { kick: [[0, 0.8], [8, 0.7]], chh: every(2, 0.4) },
+      verse: { kick: [[0, 1], [8, 0.95]], snare: [[4, 0.8], [12, 0.8]], chh: every(2, 0.55) },
+      chorus: { kick: every(4, 1), snare: [[4, 1], [12, 1]], clap: [[4, 0.6], [12, 0.6]], chh: every(2, 0.6), ohh: every(4, 0.35, 2), tom: [[14, 0.4], [15, 0.45]] },
+    },
+  },
+  kpop_y2k: {
+    name: 'K팝 Y2K 하이퍼', desc: '번쩍이는 신스 + 쪼개지는 킥 + 빠른 하이햇, 하이퍼팝 느낌', bpm: 150,
+    chord: { inst: 'supersaw', style: 'synco' }, pad: 'supersaw', arp: { inst: 'glass', style: 'arp16' },
+    bass: { inst: 'sub808', style: 'synco' }, kit: 'kpop', build: 'edm', pump: 0.45, color: 'add9',
+    structure: 'kpop', introHook: true, master: KPOP_MASTER,
+    sig: { bass: [['sub808', 'synco'], ['synthbass', 'offbeat'], ['sub808', 'trap808']], chord: [['supersaw', 'synco'], ['hyperlead', 'offbeat'], ['pluck', 'eighth']] },
+    drums: {
+      light: { kick: [[0, 0.8], [6, 0.6]], chh: every(2, 0.45) },
+      verse: { kick: [[0, 1], [6, 0.85], [10, 0.8]], clap: [[4, 0.8], [12, 0.8]], chh: every(2, 0.5) },
+      chorus: { kick: [[0, 1], [3, 0.8], [6, 0.9], [8, 1], [11, 0.8], [14, 0.85]], clap: [[4, 1], [12, 1]], snare: [[4, 0.7], [12, 0.7]], chh: alt16(0.7, 0.45), ohh: [[2, 0.35], [10, 0.35]] },
+    },
+  },
   edm: {
     name: 'EDM', desc: '네 박 킥 + 엇박 베이스 + 강한 펌핑, 코러스는 드롭', bpm: 126,
     chord: { inst: 'pluck', style: 'offbeat' }, pad: 'pad', arp: { inst: 'pluck', style: 'arp16' },

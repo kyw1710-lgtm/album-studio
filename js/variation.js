@@ -92,10 +92,10 @@ export function genreVariant(genre, n) {
   const F = FAMILY[familyOf(genre)];
   const desc = [];
   const G = { ...base, drums: { ...base.drums } };
-  const [ci, cs] = pick(r, F.chord);
+  const [ci, cs] = pick(r, base.sig?.chord || F.chord);
   G.chord = { inst: ci, style: cs };
   desc.push(`화음 ${INST_KO(ci)} ${STYLE_KO[cs] || cs}`);
-  const [bi, bs] = pick(r, F.bass);
+  const [bi, bs] = pick(r, base.sig?.bass || F.bass);
   G.bass = { inst: bi, style: bs };
   desc.push(`베이스 ${STYLE_KO[bs] || bs}`);
   if (base.pad) { G.pad = pick(r, F.pad); if (G.pad !== base.pad) desc.push(`배경 ${INST_KO(G.pad)}`); }

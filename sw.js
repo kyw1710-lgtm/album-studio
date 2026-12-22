@@ -1,12 +1,12 @@
 // 오프라인에서도 열리도록 앱 파일을 저장해 둔다.
 // 인터넷이 되면 항상 최신 파일을 먼저 받고, 안 되면 저장본을 쓴다.
-const CACHE = 'album-studio-v15';
+const CACHE = 'album-studio-v16';
 const ASSETS = [
   './', './index.html', './css/style.css', './manifest.webmanifest',
   './js/app.js', './js/dom.js', './js/editor.js', './js/engine.js', './js/guide.js',
   './js/instruments.js', './js/store.js', './js/theory.js', './js/wav.js',
   './js/fx.js', './js/db.js', './js/dsp.js', './js/dsp-worker.js', './js/recorder.js', './js/recorder-worklet.js',
-  './js/vocals.js', './js/vocal-editor.js', './js/mixer.js', './js/album.js', './js/zip.js', './js/midi.js', './js/arranger.js', './js/expand.js', './js/genres.js', './js/examples.js', './js/variation.js', './js/transcribe.js', './js/i18n.js', './js/i18n-en.js', './js/native.js', './js/voices.js', './js/composer.js', './js/automix.js', './js/ads-config.js',
+  './js/vocals.js', './js/vocal-editor.js', './js/mixer.js', './js/album.js', './js/zip.js', './js/midi.js', './js/arranger.js', './js/expand.js', './js/genres.js', './js/examples.js', './js/variation.js', './js/transcribe.js', './js/i18n.js', './js/i18n-en.js', './js/native.js', './js/voices.js', './js/composer.js', './js/layers.js', './js/automix.js', './js/ads-config.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];
 
