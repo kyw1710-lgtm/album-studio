@@ -295,7 +295,8 @@ input[type=range] { width: 100%; accent-color: var(--c, var(--accent)); height: 
 .pads.keys .pad { height: 64px; }
 
 /* ── 보컬 화면 ── */
-.vocal-body { flex: 1; overflow: auto; padding: 8px 12px calc(16px + var(--bot)); overscroll-behavior: contain; }
+#vocal { padding-bottom: var(--bot); } /* 광고·이동 버튼 밑으로 내용이 지나가지 않게 */
+.vocal-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px 16px; overscroll-behavior: contain; }
 .vt-scroll { overflow-x: auto; border-radius: 12px; background: #12151b; }
 .vt-inner { position: relative; width: max-content; }
 .vt-canvas { display: block; }
