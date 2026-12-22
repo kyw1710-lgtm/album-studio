@@ -334,7 +334,7 @@ export class Engine {
 }
 
 // 곡 전체를 파일로 만들기 위한 오프라인 렌더링
-export async function renderSong(song, { mode = 'song', sectionId, vocalSource, sampleRate = 44100 } = {}) {
+export async function renderSong(song, { mode = 'song', sectionId, vocalSource, sampleRate = 44100, raw = false, bank = new VoiceBank(sampleRate) } = {}) {
   let segs = segmentsWithBars(song, mode, sectionId);
   if (!segs.length) segs = [{ sec: song.sections[0], bar0: 0 }];
   const sd = stepDur(song.bpm);
@@ -342,9 +342,10 @@ export async function renderSong(song, { mode = 'song', sectionId, vocalSource, 
   const seconds = steps * sd + 4;
   const ctx = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
   prewarm(ctx, song);
-  const bank = new VoiceBank(sampleRate);
   await bank.warm(song, segs, sd);
-  const master = buildMaster(ctx, song.master || {});
+  // raw: 마스터를 거치지 않은 소리 (자동 믹싱에서 트랙 크기를 잴 때)
+  const master = raw ? { input: ctx.createGain() } : buildMaster(ctx, song.master || {});
+  if (raw) master.input.connect(ctx.destination);
   const fx = buildFx(ctx, master.input, song.bpm);
   const chans = new Map();
   const env = {

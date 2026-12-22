@@ -78,6 +78,19 @@ export class Mixer {
 
     this.root.replaceChildren(
       h('p', { class: 'hint left' }, '슬라이더는 재생하면서 바로 들어볼 수 있어요. 리버브는 공간감, 딜레이는 메아리, 밝기를 낮추면 소리가 뒤로 물러나요.'),
+      h('button', {
+        class: 'btn primary block', style: 'margin-bottom:12px',
+        onclick: async e => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          btn.textContent = '트랙마다 크기 재는 중...';
+          try {
+            await this.app.autoMix();
+            toast('볼륨 균형을 맞췄어요. 마음에 안 들면 ↶ 로 되돌리세요');
+          } catch (err) { toast(err.message); }
+          this.render();
+        },
+      }, '🎚️ 자동 믹싱 (볼륨 균형 맞추기)'),
       ...strips,
       master);
   }
